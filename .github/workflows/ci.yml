@@ -1,0 +1,147 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: Rust Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ss13hub
+          POSTGRES_PASSWORD: testpassword
+          POSTGRES_DB: ss13hub
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore Rust toolchain cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Build
+        run: cargo build
+
+      - name: Run tests
+        run: cargo test
+        env:
+          DATABASE_URL: postgres://ss13hub:testpassword@localhost:5432/ss13hub
+
+  integration_test:
+    name: Integration Test (ss13lib)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: test
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ss13hub
+          POSTGRES_PASSWORD: testpassword
+          POSTGRES_DB: ss13hub
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Checkout ss13lib
+        uses: actions/checkout@v4
+        with:
+          repository: hry-gh/ss13lib
+          path: ss13lib
+
+      - name: Restore BYOND from cache
+        uses: ./.github/actions/restore_or_install_byond
+
+      - name: Install BYOND 32-bit dependencies
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y -o APT::Immediate-Configure=false libc6-i386 libstdc++6:i386 libgcc-s1:i386 zlib1g:i386 libcurl4:i386
+
+      - name: Install Wine and Xvfb
+        run: |
+          sudo apt-get install -y wine64 wine32 xvfb winetricks
+
+      - name: Install Wine VC++ runtime
+        run: |
+          xvfb-run -a winetricks -q vcrun2015
+
+      - name: Restore Windows BYOND cache
+        id: restore_byond_win_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/BYOND-win
+          key: ${{ runner.os }}-byond-win-${{ env.BYOND_MAJOR }}-${{ env.BYOND_MINOR }}
+
+      - name: Install Windows BYOND (for DreamSeeker)
+        if: ${{ !steps.restore_byond_win_cache.outputs.cache-hit }}
+        run: |
+          mkdir -p "$HOME/BYOND-win"
+          cd "$HOME/BYOND-win"
+          curl -f "http://www.byond.com/download/build/${BYOND_MAJOR}/${BYOND_MAJOR}.${BYOND_MINOR}_byond.zip" -o byond-win.zip \
+            || curl -f "https://byond-builds.dm-lang.org/${BYOND_MAJOR}/${BYOND_MAJOR}.${BYOND_MINOR}_byond.zip" -o byond-win.zip \
+            || { echo "Failed to download Windows BYOND"; exit 1; }
+          unzip byond-win.zip
+          rm byond-win.zip
+
+      - name: Save Windows BYOND cache
+        if: ${{ !steps.restore_byond_win_cache.outputs.cache-hit }}
+        uses: actions/cache/save@v4
+        with:
+          path: ~/BYOND-win
+          key: ${{ steps.restore_byond_win_cache.outputs.cache-primary-key }}
+
+      - name: Restore Rust toolchain cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Build ss13hub
+        run: cargo build
+
+      - name: Run ss13lib integration tests
+        run: |
+          source $HOME/BYOND/byond/bin/byondsetup
+          python3 ss13lib/tests/run_integration_test.py
+        env:
+          SS13HUB_DIR: ${{ github.workspace }}
+          DATABASE_URL: postgres://ss13hub:testpassword@localhost:5432/ss13hub
+          DREAMSEEKER_EXE: /home/runner/BYOND-win/byond/bin/dreamseeker.exe
