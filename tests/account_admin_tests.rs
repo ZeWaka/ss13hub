@@ -97,21 +97,7 @@ async fn enable_2fa_twice_fails(pool: PgPool) {
     .await
     .unwrap();
 
-    let (_, body) = post_json(
-        &app,
-        "/api/auth/login",
-        json!({
-            "username_or_email": "alice",
-            "password": "password123",
-            "totp_code": "000000"
-        }),
-    )
-    .await;
-    // This will likely fail with unauthorized since we used a fake TOTP code,
-    // but that's fine — the point is testing the enable-twice guard.
-    // Let's just test with the original token which still has two_factor_enabled=false in cache.
     let (status, _) = post_json_auth(&app, "/api/account/enable-2fa", json!(null), &token).await;
-    // The extractor re-reads from DB, so it should see two_factor_enabled=true
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
