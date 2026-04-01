@@ -13,6 +13,8 @@ pub struct ServerRow {
     pub version: Option<String>,
     pub last_heartbeat: DateTime<Utc>,
     pub active: bool,
+    pub status: Option<serde_json::Value>,
+    pub last_status_update: Option<DateTime<Utc>>,
 }
 
 /// Register a new server or return the existing server_id for the (address, port) pair.
@@ -69,7 +71,7 @@ pub async fn deactivate_stale_servers(pool: &PgPool, timeout_secs: i64) -> anyho
 /// Get all active servers.
 pub async fn get_active_servers(pool: &PgPool) -> AppResult<Vec<ServerRow>> {
     let servers = sqlx::query_as::<_, ServerRow>(
-        "SELECT id, address, port, version, last_heartbeat, active FROM servers WHERE active = TRUE",
+        "SELECT id, address, port, version, last_heartbeat, active, status, last_status_update FROM servers WHERE active = TRUE",
     )
     .fetch_all(pool)
     .await?;
@@ -79,7 +81,7 @@ pub async fn get_active_servers(pool: &PgPool) -> AppResult<Vec<ServerRow>> {
 /// Look up a server by its UUID.
 pub async fn get_server_by_id(pool: &PgPool, server_id: Uuid) -> AppResult<Option<ServerRow>> {
     let server = sqlx::query_as::<_, ServerRow>(
-        "SELECT id, address, port, version, last_heartbeat, active FROM servers WHERE id = $1",
+        "SELECT id, address, port, version, last_heartbeat, active, status, last_status_update FROM servers WHERE id = $1",
     )
     .bind(server_id)
     .fetch_optional(pool)
@@ -112,27 +114,28 @@ pub async fn create_auth_ticket(
     Ok(())
 }
 
-/// Consume an auth ticket. Returns (user_id, server_id) if valid.
+/// Consume an auth ticket. Returns (user_id, server_id, hwid_id) if valid.
 pub async fn consume_auth_ticket(
     pool: &PgPool,
     ticket: &str,
-) -> AppResult<Option<(Uuid, Uuid)>> {
-    let row = sqlx::query_as::<_, AuthTicketRow>(
+) -> AppResult<Option<ConsumedTicket>> {
+    let row = sqlx::query_as::<_, ConsumedTicket>(
         r#"
         UPDATE auth_tickets
         SET consumed = TRUE
         WHERE ticket = $1 AND consumed = FALSE AND expires_at > NOW()
-        RETURNING user_id, server_id
+        RETURNING user_id, server_id, hwid_id
         "#,
     )
     .bind(ticket)
     .fetch_optional(pool)
     .await?;
-    Ok(row.map(|r| (r.user_id, r.server_id)))
+    Ok(row)
 }
 
 #[derive(sqlx::FromRow)]
-struct AuthTicketRow {
-    user_id: Uuid,
-    server_id: Uuid,
+pub struct ConsumedTicket {
+    pub user_id: Uuid,
+    pub server_id: Uuid,
+    pub hwid_id: Option<i64>,
 }

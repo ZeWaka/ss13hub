@@ -64,6 +64,8 @@ pub struct AuthenticateRequest {
 pub struct AuthenticateResponse {
     pub ckey_to_use: String,
     pub username: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hwid: Option<String>,
 }
 
 pub async fn authenticate(
@@ -75,25 +77,25 @@ pub async fn authenticate(
         .parse()
         .map_err(|_| AppError::BadRequest("invalid server_id".into()))?;
 
-    let (user_id, ticket_server_id) = queries::consume_auth_ticket(&state.pool, &req.auth_ticket)
+    let ticket = queries::consume_auth_ticket(&state.pool, &req.auth_ticket)
         .await?
         .ok_or(AppError::Forbidden)?;
 
-    if ticket_server_id != claimed_server_id {
+    if ticket.server_id != claimed_server_id {
         return Err(AppError::Forbidden);
     }
 
     let username = sqlx::query_scalar::<_, String>(
         "SELECT username FROM users WHERE id = $1",
     )
-    .bind(user_id)
+    .bind(ticket.user_id)
     .fetch_one(&state.pool)
     .await?;
 
     let ckey = sqlx::query_scalar::<_, String>(
         "SELECT provider_user_id FROM external_accounts WHERE user_id = $1 AND provider = 'bab'",
     )
-    .bind(user_id)
+    .bind(ticket.user_id)
     .fetch_optional(&state.pool)
     .await?;
 
@@ -102,9 +104,25 @@ pub async fn authenticate(
         None => format!("{}_ss13hub", username),
     };
 
+    // Look up the anonymized HWID value to send to the game server
+    let hwid = if let Some(hwid_id) = ticket.hwid_id {
+        sqlx::query_scalar::<_, Vec<u8>>(
+            "SELECT value FROM hwids WHERE id = $1",
+        )
+        .bind(hwid_id)
+        .fetch_optional(&state.pool)
+        .await?
+        .map(|bytes| {
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes)
+        })
+    } else {
+        None
+    };
+
     Ok(Json(AuthenticateResponse {
         ckey_to_use,
         username,
+        hwid,
     }))
 }
 

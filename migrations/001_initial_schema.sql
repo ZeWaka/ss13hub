@@ -81,6 +81,8 @@ CREATE TABLE servers (
     version VARCHAR(64),
     last_heartbeat TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     active BOOLEAN NOT NULL DEFAULT TRUE,
+    status JSONB,
+    last_status_update TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE(address, port)
 );

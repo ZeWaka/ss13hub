@@ -214,24 +214,11 @@ pub async fn list_audit_logs(
 pub async fn list_servers(
     State(state): State<AppState>,
     user: SessionUser,
-) -> AppResult<Json<serde_json::Value>> {
+) -> AppResult<Json<Vec<queries::ServerListRow>>> {
     extractors::require_any_hub_admin(&state.pool, user.user_id).await?;
 
     let servers = queries::list_servers(&state.pool).await?;
-    let cache = state.server_status_cache.read().await;
-
-    let enriched: Vec<_> = servers
-        .into_iter()
-        .map(|s| {
-            let status = cache.get(&s.id).cloned();
-            serde_json::json!({
-                "server": s,
-                "status": status,
-            })
-        })
-        .collect();
-
-    Ok(Json(serde_json::json!(enriched)))
+    Ok(Json(servers))
 }
 
 pub async fn get_hwid_associations(

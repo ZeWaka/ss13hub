@@ -1,6 +1,9 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use sqlx::PgPool;
+use uuid::Uuid;
+
 use super::{ServerStatus, queries};
 use crate::state::AppState;
 
@@ -29,6 +32,34 @@ pub async fn poll_server(addr: SocketAddr, query_code: String) -> anyhow::Result
     }
 }
 
+/// Persist a topic poll result to the database.
+async fn save_status(pool: &PgPool, server_id: Uuid, status: &ServerStatus) {
+    let json = serde_json::to_value(status).unwrap_or_default();
+    if let Err(e) = sqlx::query(
+        "UPDATE servers SET status = $1, last_status_update = NOW() WHERE id = $2",
+    )
+    .bind(&json)
+    .bind(server_id)
+    .execute(pool)
+    .await
+    {
+        tracing::error!(server_id = %server_id, error = %e, "failed to save server status");
+    }
+}
+
+/// Clear status when a poll fails.
+async fn clear_status(pool: &PgPool, server_id: Uuid) {
+    if let Err(e) = sqlx::query(
+        "UPDATE servers SET status = NULL, last_status_update = NULL WHERE id = $1",
+    )
+    .bind(server_id)
+    .execute(pool)
+    .await
+    {
+        tracing::error!(server_id = %server_id, error = %e, "failed to clear server status");
+    }
+}
+
 /// Background task: polls all active servers on an interval.
 pub async fn topic_poll_loop(state: AppState) {
     let interval_secs = state.config.topic.poll_interval_secs;
@@ -46,12 +77,14 @@ pub async fn topic_poll_loop(state: AppState) {
             }
         };
 
+        let pool = state.pool.clone();
         let cache = state.server_status_cache.clone();
         let code = query_code.clone();
 
         let handles: Vec<_> = servers
             .into_iter()
             .map(|server| {
+                let pool = pool.clone();
                 let cache = cache.clone();
                 let code = code.clone();
                 let addr = SocketAddr::new(server.address.ip(), server.port as u16);
@@ -60,6 +93,7 @@ pub async fn topic_poll_loop(state: AppState) {
                 tokio::spawn(async move {
                     match poll_server(addr, code).await {
                         Ok(status) => {
+                            save_status(&pool, server_id, &status).await;
                             cache.write().await.insert(server_id, status);
                         }
                         Err(e) => {
@@ -68,6 +102,7 @@ pub async fn topic_poll_loop(state: AppState) {
                                 addr = %addr,
                                 "topic poll failed: {e}"
                             );
+                            clear_status(&pool, server_id).await;
                             cache.write().await.remove(&server_id);
                         }
                     }
