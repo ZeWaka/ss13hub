@@ -5,7 +5,7 @@ pub mod topic;
 
 use axum::routing::{get, post};
 use axum::Router;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::state::AppState;
 
@@ -21,7 +21,7 @@ pub struct ServerStatus {
     pub network_identifier: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server_tags: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_round")]
     pub round: Option<RoundInfo>,
 }
 
@@ -37,6 +37,19 @@ pub struct RoundInfo {
     pub security_level: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gamemode: Option<String>,
+}
+
+/// Deserialize round info, falling back to None if the value is not a valid object
+/// (e.g. DM sends an empty list as `[]` instead of `{}`)
+fn deserialize_round<'de, D>(deserializer: D) -> Result<Option<RoundInfo>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    match serde_json::from_value::<RoundInfo>(value) {
+        Ok(info) => Ok(Some(info)),
+        Err(_) => Ok(None),
+    }
 }
 
 pub fn router() -> Router<AppState> {

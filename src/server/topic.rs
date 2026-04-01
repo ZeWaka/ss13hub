@@ -11,7 +11,7 @@ use crate::state::AppState;
 pub async fn poll_server(addr: SocketAddr, query_code: String) -> anyhow::Result<ServerStatus> {
     // http2byond::send_byond is blocking, so run in a blocking thread
     let result = tokio::task::spawn_blocking(move || {
-        let query = format!("?{query_code}=1");
+        let query = format!("{query_code}=1");
         http2byond::send_byond(&addr, &query)
     })
     .await??;
@@ -35,13 +35,12 @@ pub async fn poll_server(addr: SocketAddr, query_code: String) -> anyhow::Result
 /// Persist a topic poll result to the database.
 async fn save_status(pool: &PgPool, server_id: Uuid, status: &ServerStatus) {
     let json = serde_json::to_value(status).unwrap_or_default();
-    if let Err(e) = sqlx::query(
-        "UPDATE servers SET status = $1, last_status_update = NOW() WHERE id = $2",
-    )
-    .bind(&json)
-    .bind(server_id)
-    .execute(pool)
-    .await
+    if let Err(e) =
+        sqlx::query("UPDATE servers SET status = $1, last_status_update = NOW() WHERE id = $2")
+            .bind(&json)
+            .bind(server_id)
+            .execute(pool)
+            .await
     {
         tracing::error!(server_id = %server_id, error = %e, "failed to save server status");
     }
@@ -49,12 +48,11 @@ async fn save_status(pool: &PgPool, server_id: Uuid, status: &ServerStatus) {
 
 /// Clear status when a poll fails.
 async fn clear_status(pool: &PgPool, server_id: Uuid) {
-    if let Err(e) = sqlx::query(
-        "UPDATE servers SET status = NULL, last_status_update = NULL WHERE id = $1",
-    )
-    .bind(server_id)
-    .execute(pool)
-    .await
+    if let Err(e) =
+        sqlx::query("UPDATE servers SET status = NULL, last_status_update = NULL WHERE id = $1")
+            .bind(server_id)
+            .execute(pool)
+            .await
     {
         tracing::error!(server_id = %server_id, error = %e, "failed to clear server status");
     }
