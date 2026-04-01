@@ -1,0 +1,176 @@
+use axum::extract::{ConnectInfo, Query, State};
+use axum::Json;
+use rand::RngCore;
+use serde::{Deserialize, Serialize};
+use std::net::SocketAddr;
+use uuid::Uuid;
+
+use crate::auth::extractors::SessionUser;
+use crate::error::{AppError, AppResult};
+use crate::state::AppState;
+
+use super::queries;
+
+#[derive(Deserialize)]
+pub struct HandshakeQuery {
+    pub port: i32,
+    pub version: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct HandshakeResponse {
+    pub server_id: String,
+}
+
+pub async fn handshake(
+    State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Query(query): Query<HandshakeQuery>,
+) -> AppResult<Json<HandshakeResponse>> {
+    let server_id = queries::register_or_get_server(
+        &state.pool,
+        addr.ip(),
+        query.port,
+        query.version.as_deref(),
+    )
+    .await?;
+
+    Ok(Json(HandshakeResponse {
+        server_id: server_id.to_string(),
+    }))
+}
+
+#[derive(Deserialize)]
+pub struct HeartbeatQuery {
+    pub port: i32,
+}
+
+pub async fn heartbeat(
+    State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Query(query): Query<HeartbeatQuery>,
+) -> AppResult<()> {
+    queries::mark_heartbeat(&state.pool, addr.ip(), query.port).await?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct AuthenticateRequest {
+    pub auth_ticket: String,
+    pub server_id: String,
+}
+
+#[derive(Serialize)]
+pub struct AuthenticateResponse {
+    pub ckey_to_use: String,
+    pub username: String,
+}
+
+pub async fn authenticate(
+    State(state): State<AppState>,
+    Json(req): Json<AuthenticateRequest>,
+) -> AppResult<Json<AuthenticateResponse>> {
+    let claimed_server_id: Uuid = req
+        .server_id
+        .parse()
+        .map_err(|_| AppError::BadRequest("invalid server_id".into()))?;
+
+    let (user_id, ticket_server_id) = queries::consume_auth_ticket(&state.pool, &req.auth_ticket)
+        .await?
+        .ok_or(AppError::Forbidden)?;
+
+    if ticket_server_id != claimed_server_id {
+        return Err(AppError::Forbidden);
+    }
+
+    let username = sqlx::query_scalar::<_, String>(
+        "SELECT username FROM users WHERE id = $1",
+    )
+    .bind(user_id)
+    .fetch_one(&state.pool)
+    .await?;
+
+    let ckey = sqlx::query_scalar::<_, String>(
+        "SELECT provider_user_id FROM external_accounts WHERE user_id = $1 AND provider = 'bab'",
+    )
+    .bind(user_id)
+    .fetch_optional(&state.pool)
+    .await?;
+
+    let ckey_to_use = match ckey {
+        Some(byond_ckey) => byond_ckey,
+        None => format!("{}_ss13hub", username),
+    };
+
+    Ok(Json(AuthenticateResponse {
+        ckey_to_use,
+        username,
+    }))
+}
+
+#[derive(Deserialize)]
+pub struct JoinRequest {
+    pub server_ip: String,
+    pub server_port: i32,
+    #[serde(default)]
+    pub hwid: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct JoinResponse {
+    pub auth_ticket: String,
+}
+
+pub async fn join(
+    State(state): State<AppState>,
+    user: SessionUser,
+    Json(req): Json<JoinRequest>,
+) -> AppResult<Json<JoinResponse>> {
+    let server_ip: std::net::IpAddr = req
+        .server_ip
+        .parse()
+        .map_err(|_| AppError::BadRequest("invalid server_ip".into()))?;
+
+    let net = ipnetwork::IpNetwork::from(server_ip);
+    let server_id = sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM servers WHERE address = $1 AND port = $2 AND active = TRUE",
+    )
+    .bind(net)
+    .bind(req.server_port)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or(AppError::NotFound)?;
+
+    let hwid_id = if let Some(ref hwid_b64) = req.hwid {
+        let hwid_bytes = base64::Engine::decode(
+            &base64::engine::general_purpose::STANDARD,
+            hwid_b64,
+        )
+        .map_err(|_| AppError::BadRequest("invalid hwid encoding".into()))?;
+
+        Some(super::hwid::get_or_add_hwid(&state.pool, user.user_id, &hwid_bytes).await?)
+    } else {
+        None
+    };
+
+    let mut ticket_bytes = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut ticket_bytes);
+    let ticket = base64::Engine::encode(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+        ticket_bytes,
+    );
+
+    queries::create_auth_ticket(
+        &state.pool,
+        user.user_id,
+        server_id,
+        &ticket,
+        state.config.auth.ticket_lifetime_secs as i64,
+        hwid_id,
+    )
+    .await?;
+
+    Ok(Json(JoinResponse {
+        auth_ticket: ticket,
+    }))
+}

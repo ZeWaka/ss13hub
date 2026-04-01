@@ -1,0 +1,82 @@
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use super::{ServerStatus, queries};
+use crate::state::AppState;
+
+/// Send a BYOND Topic query to a game server and parse the response.
+pub async fn poll_server(addr: SocketAddr, query_code: String) -> anyhow::Result<ServerStatus> {
+    // http2byond::send_byond is blocking, so run in a blocking thread
+    let result = tokio::task::spawn_blocking(move || {
+        let query = format!("?{query_code}=1");
+        http2byond::send_byond(&addr, &query)
+    })
+    .await??;
+
+    match result {
+        http2byond::ByondTopicValue::String(mut s) => {
+            // Remove trailing null byte if present
+            if s.ends_with('\0') {
+                s.pop();
+            }
+            let status: ServerStatus = serde_json::from_str(&s)?;
+            Ok(status)
+        }
+        http2byond::ByondTopicValue::Number(n) => Err(anyhow::anyhow!(
+            "unexpected number response from server: {n}"
+        )),
+        http2byond::ByondTopicValue::None => Err(anyhow::anyhow!("no response from server")),
+    }
+}
+
+/// Background task: polls all active servers on an interval.
+pub async fn topic_poll_loop(state: AppState) {
+    let interval_secs = state.config.topic.poll_interval_secs;
+    let query_code = state.config.topic.query_code.clone();
+    let mut interval = tokio::time::interval(Duration::from_secs(interval_secs));
+
+    loop {
+        interval.tick().await;
+
+        let servers = match queries::get_active_servers(&state.pool).await {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::error!(error = %e, "failed to fetch active servers for topic poll");
+                continue;
+            }
+        };
+
+        let cache = state.server_status_cache.clone();
+        let code = query_code.clone();
+
+        let handles: Vec<_> = servers
+            .into_iter()
+            .map(|server| {
+                let cache = cache.clone();
+                let code = code.clone();
+                let addr = SocketAddr::new(server.address.ip(), server.port as u16);
+                let server_id = server.id;
+
+                tokio::spawn(async move {
+                    match poll_server(addr, code).await {
+                        Ok(status) => {
+                            cache.write().await.insert(server_id, status);
+                        }
+                        Err(e) => {
+                            tracing::warn!(
+                                server_id = %server_id,
+                                addr = %addr,
+                                "topic poll failed: {e}"
+                            );
+                            cache.write().await.remove(&server_id);
+                        }
+                    }
+                })
+            })
+            .collect();
+
+        for handle in handles {
+            let _ = handle.await;
+        }
+    }
+}

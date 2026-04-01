@@ -1,0 +1,138 @@
+use chrono::{DateTime, Utc};
+use sqlx::PgPool;
+use std::net::IpAddr;
+use uuid::Uuid;
+
+use crate::error::AppResult;
+
+#[derive(sqlx::FromRow)]
+pub struct ServerRow {
+    pub id: Uuid,
+    pub address: ipnetwork::IpNetwork,
+    pub port: i32,
+    pub version: Option<String>,
+    pub last_heartbeat: DateTime<Utc>,
+    pub active: bool,
+}
+
+/// Register a new server or return the existing server_id for the (address, port) pair.
+pub async fn register_or_get_server(
+    pool: &PgPool,
+    address: IpAddr,
+    port: i32,
+    version: Option<&str>,
+) -> AppResult<Uuid> {
+    let net = ipnetwork::IpNetwork::from(address);
+    let row = sqlx::query_scalar::<_, Uuid>(
+        r#"
+        INSERT INTO servers (address, port, version)
+        VALUES ($1, $2, $3)
+        ON CONFLICT (address, port) DO UPDATE
+            SET version = COALESCE(EXCLUDED.version, servers.version),
+                last_heartbeat = NOW(),
+                active = TRUE
+        RETURNING id
+        "#,
+    )
+    .bind(net)
+    .bind(port)
+    .bind(version)
+    .fetch_one(pool)
+    .await?;
+    Ok(row)
+}
+
+/// Update the last_heartbeat timestamp for a server.
+pub async fn mark_heartbeat(pool: &PgPool, address: IpAddr, port: i32) -> AppResult<bool> {
+    let net = ipnetwork::IpNetwork::from(address);
+    let result = sqlx::query(
+        "UPDATE servers SET last_heartbeat = NOW(), active = TRUE WHERE address = $1 AND port = $2",
+    )
+    .bind(net)
+    .bind(port)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Deactivate servers that haven't sent a heartbeat within the timeout.
+pub async fn deactivate_stale_servers(pool: &PgPool, timeout_secs: i64) -> anyhow::Result<u64> {
+    let result = sqlx::query(
+        "UPDATE servers SET active = FALSE WHERE active = TRUE AND last_heartbeat < NOW() - make_interval(secs => $1)",
+    )
+    .bind(timeout_secs as f64)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected())
+}
+
+/// Get all active servers.
+pub async fn get_active_servers(pool: &PgPool) -> AppResult<Vec<ServerRow>> {
+    let servers = sqlx::query_as::<_, ServerRow>(
+        "SELECT id, address, port, version, last_heartbeat, active FROM servers WHERE active = TRUE",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(servers)
+}
+
+/// Look up a server by its UUID.
+pub async fn get_server_by_id(pool: &PgPool, server_id: Uuid) -> AppResult<Option<ServerRow>> {
+    let server = sqlx::query_as::<_, ServerRow>(
+        "SELECT id, address, port, version, last_heartbeat, active FROM servers WHERE id = $1",
+    )
+    .bind(server_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(server)
+}
+
+/// Create a short-lived auth ticket scoped to a server.
+pub async fn create_auth_ticket(
+    pool: &PgPool,
+    user_id: Uuid,
+    server_id: Uuid,
+    ticket: &str,
+    lifetime_secs: i64,
+    hwid_id: Option<i64>,
+) -> AppResult<()> {
+    sqlx::query(
+        r#"
+        INSERT INTO auth_tickets (user_id, server_id, ticket, expires_at, hwid_id)
+        VALUES ($1, $2, $3, NOW() + make_interval(secs => $4), $5)
+        "#,
+    )
+    .bind(user_id)
+    .bind(server_id)
+    .bind(ticket)
+    .bind(lifetime_secs as f64)
+    .bind(hwid_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Consume an auth ticket. Returns (user_id, server_id) if valid.
+pub async fn consume_auth_ticket(
+    pool: &PgPool,
+    ticket: &str,
+) -> AppResult<Option<(Uuid, Uuid)>> {
+    let row = sqlx::query_as::<_, AuthTicketRow>(
+        r#"
+        UPDATE auth_tickets
+        SET consumed = TRUE
+        WHERE ticket = $1 AND consumed = FALSE AND expires_at > NOW()
+        RETURNING user_id, server_id
+        "#,
+    )
+    .bind(ticket)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|r| (r.user_id, r.server_id)))
+}
+
+#[derive(sqlx::FromRow)]
+struct AuthTicketRow {
+    user_id: Uuid,
+    server_id: Uuid,
+}

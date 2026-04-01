@@ -1,0 +1,40 @@
+[server]
+host = "0.0.0.0"
+port = 3000
+
+[database]
+url = "postgres://ss13hub:password@localhost/ss13hub"
+
+[auth]
+session_lifetime_days = 30
+ticket_lifetime_secs = 20
+min_password_length = 8
+min_username_length = 3
+max_username_length = 32
+require_email_confirmation = true
+
+[email]
+provider = "log"  # "resend" or "log"
+# api_key = ""    # or set SS13HUB_EMAIL__API_KEY env var
+# from_address = "noreply@ss13hub.com"
+# from_name = "SS13Hub"
+
+[oauth.discord]
+client_id = ""
+client_secret = ""  # or set SS13HUB_OAUTH__DISCORD__CLIENT_SECRET env var
+redirect_uri = "http://localhost:3000/api/auth/oauth/discord/callback"
+
+[oauth.bab]
+base_url = "http://localhost:8080"
+client_id = ""
+client_secret = ""  # or set SS13HUB_OAUTH__BAB__CLIENT_SECRET env var
+redirect_uri = "http://localhost:3000/api/auth/oauth/bab/callback"
+
+[topic]
+poll_interval_secs = 30
+query_code = "ss13hub"
+
+[background]
+cleanup_interval_secs = 3600
+heartbeat_timeout_secs = 120
+ip_retention_days = 14

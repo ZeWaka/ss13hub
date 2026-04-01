@@ -1,0 +1,334 @@
+use axum::extract::{Path, Query, State};
+use axum::response::Redirect;
+use serde::Deserialize;
+use uuid::Uuid;
+
+use crate::config::{BabConfig, OAuthProviderConfig};
+use crate::error::{AppError, AppResult};
+use crate::state::AppState;
+
+#[async_trait::async_trait]
+pub trait OAuthProvider: Send + Sync {
+    fn name(&self) -> &'static str;
+    fn authorize_url(&self, state: &str) -> String;
+    async fn exchange_code(&self, code: &str) -> anyhow::Result<OAuthTokens>;
+    async fn get_user_info(&self, access_token: &str) -> anyhow::Result<OAuthUserInfo>;
+}
+
+pub struct OAuthTokens {
+    pub access_token: String,
+    pub id_token: Option<String>,
+}
+
+pub struct OAuthUserInfo {
+    pub provider_user_id: String,
+    pub username: Option<String>,
+    pub email: Option<String>,
+    pub extra: serde_json::Value,
+}
+
+pub struct DiscordProvider {
+    client_id: String,
+    client_secret: String,
+    redirect_uri: String,
+    client: reqwest::Client,
+}
+
+impl DiscordProvider {
+    pub fn new(config: &OAuthProviderConfig) -> Self {
+        Self {
+            client_id: config.client_id.clone(),
+            client_secret: config.client_secret.clone(),
+            redirect_uri: config.redirect_uri.clone(),
+            client: reqwest::Client::new(),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl OAuthProvider for DiscordProvider {
+    fn name(&self) -> &'static str {
+        "discord"
+    }
+
+    fn authorize_url(&self, state: &str) -> String {
+        format!(
+            "https://discord.com/api/oauth2/authorize?client_id={}&redirect_uri={}&response_type=code&scope=identify%20email&state={}",
+            self.client_id,
+            urlencoding::encode(&self.redirect_uri),
+            urlencoding::encode(state),
+        )
+    }
+
+    async fn exchange_code(&self, code: &str) -> anyhow::Result<OAuthTokens> {
+        let resp: serde_json::Value = self
+            .client
+            .post("https://discord.com/api/oauth2/token")
+            .form(&[
+                ("client_id", self.client_id.as_str()),
+                ("client_secret", self.client_secret.as_str()),
+                ("grant_type", "authorization_code"),
+                ("code", code),
+                ("redirect_uri", self.redirect_uri.as_str()),
+            ])
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+
+        Ok(OAuthTokens {
+            access_token: resp["access_token"]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("missing access_token"))?
+                .to_owned(),
+            id_token: None,
+        })
+    }
+
+    async fn get_user_info(&self, access_token: &str) -> anyhow::Result<OAuthUserInfo> {
+        let resp: serde_json::Value = self
+            .client
+            .get("https://discord.com/api/users/@me")
+            .bearer_auth(access_token)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+
+        Ok(OAuthUserInfo {
+            provider_user_id: resp["id"]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("missing id"))?
+                .to_owned(),
+            username: resp["username"].as_str().map(|s| s.to_owned()),
+            email: resp["email"].as_str().map(|s| s.to_owned()),
+            extra: resp,
+        })
+    }
+}
+
+pub struct BabProvider {
+    base_url: String,
+    client_id: String,
+    client_secret: String,
+    redirect_uri: String,
+    client: reqwest::Client,
+}
+
+impl BabProvider {
+    pub fn new(config: &BabConfig) -> Self {
+        Self {
+            base_url: config.base_url.trim_end_matches('/').to_owned(),
+            client_id: config.client_id.clone(),
+            client_secret: config.client_secret.clone(),
+            redirect_uri: config.redirect_uri.clone(),
+            client: reqwest::Client::new(),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl OAuthProvider for BabProvider {
+    fn name(&self) -> &'static str {
+        "bab"
+    }
+
+    fn authorize_url(&self, state: &str) -> String {
+        format!(
+            "{}/auth/authorize?client_id={}&redirect_uri={}&response_type=code&scope=openid&state={}",
+            self.base_url,
+            urlencoding::encode(&self.client_id),
+            urlencoding::encode(&self.redirect_uri),
+            urlencoding::encode(state),
+        )
+    }
+
+    async fn exchange_code(&self, code: &str) -> anyhow::Result<OAuthTokens> {
+        let resp: serde_json::Value = self
+            .client
+            .post(format!("{}/auth/token", self.base_url))
+            .basic_auth(&self.client_id, Some(&self.client_secret))
+            .form(&[
+                ("grant_type", "authorization_code"),
+                ("code", code),
+                ("redirect_uri", self.redirect_uri.as_str()),
+            ])
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+
+        Ok(OAuthTokens {
+            access_token: resp["access_token"]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("missing access_token"))?
+                .to_owned(),
+            id_token: resp["id_token"].as_str().map(|s| s.to_owned()),
+        })
+    }
+
+    async fn get_user_info(&self, access_token: &str) -> anyhow::Result<OAuthUserInfo> {
+        let resp: serde_json::Value = self
+            .client
+            .get(format!("{}/auth/userinfo", self.base_url))
+            .bearer_auth(access_token)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+
+        // BAB returns sub as "user:{ckey}"
+        let sub = resp["sub"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("missing sub claim"))?;
+        let ckey = resp["ckey"]
+            .as_str()
+            .map(|s| s.to_owned())
+            .or_else(|| sub.strip_prefix("user:").map(|s| s.to_owned()))
+            .ok_or_else(|| anyhow::anyhow!("cannot determine ckey from BAB response"))?;
+
+        Ok(OAuthUserInfo {
+            provider_user_id: ckey.clone(),
+            username: Some(ckey),
+            email: None,
+            extra: resp,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+pub struct AuthorizeQuery {
+    #[serde(default)]
+    pub redirect_after: Option<String>,
+}
+
+pub async fn authorize_handler(
+    State(state): State<AppState>,
+    Path(provider): Path<String>,
+    Query(query): Query<AuthorizeQuery>,
+) -> AppResult<Redirect> {
+    let oauth_state = generate_oauth_state();
+
+    // TODO: store state in DB or signed cookie for validation on callback
+
+    let url = match provider.as_str() {
+        "discord" => {
+            let config = state
+                .config
+                .oauth
+                .discord
+                .as_ref()
+                .ok_or(AppError::NotFound)?;
+            DiscordProvider::new(config).authorize_url(&oauth_state)
+        }
+        "bab" => {
+            let config = state.config.oauth.bab.as_ref().ok_or(AppError::NotFound)?;
+            BabProvider::new(config).authorize_url(&oauth_state)
+        }
+        _ => return Err(AppError::NotFound),
+    };
+
+    Ok(Redirect::temporary(&url))
+}
+
+#[derive(Deserialize)]
+pub struct CallbackQuery {
+    pub code: String,
+    pub state: String,
+}
+
+pub async fn callback_handler(
+    State(state): State<AppState>,
+    Path(provider_name): Path<String>,
+    Query(query): Query<CallbackQuery>,
+) -> AppResult<Json<CallbackResponse>> {
+    // TODO: validate state token against stored value
+
+    let provider: Box<dyn OAuthProvider> = match provider_name.as_str() {
+        "discord" => {
+            let config = state
+                .config
+                .oauth
+                .discord
+                .as_ref()
+                .ok_or(AppError::NotFound)?;
+            Box::new(DiscordProvider::new(config))
+        }
+        "bab" => {
+            let config = state.config.oauth.bab.as_ref().ok_or(AppError::NotFound)?;
+            Box::new(BabProvider::new(config))
+        }
+        _ => return Err(AppError::NotFound),
+    };
+
+    let tokens = provider
+        .exchange_code(&query.code)
+        .await
+        .map_err(|e| AppError::BadRequest(format!("oauth code exchange failed: {e}")))?;
+
+    let user_info = provider
+        .get_user_info(&tokens.access_token)
+        .await
+        .map_err(|e| AppError::BadRequest(format!("failed to get user info: {e}")))?;
+
+    let existing = sqlx::query_scalar::<_, Uuid>(
+        r#"
+        SELECT user_id FROM external_accounts
+        WHERE provider = $1 AND provider_user_id = $2
+        "#,
+    )
+    .bind(provider.name())
+    .bind(&user_info.provider_user_id)
+    .fetch_optional(&state.pool)
+    .await?;
+
+    if let Some(user_id) = existing {
+        let (token, expire_time) = super::session::create_session(
+            &state.pool,
+            user_id,
+            state.config.auth.session_lifetime_days,
+        )
+        .await?;
+
+        let username = sqlx::query_scalar::<_, String>("SELECT username FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_one(&state.pool)
+            .await?;
+
+        Ok(Json(CallbackResponse {
+            token,
+            expire_time,
+            user_id,
+            username,
+            linked: false,
+        }))
+    } else {
+        Err(AppError::BadRequest(format!(
+            "no account linked for {} user {}. Use the account link endpoint while authenticated.",
+            provider.name(),
+            user_info.provider_user_id
+        )))
+    }
+}
+
+#[derive(serde::Serialize)]
+pub struct CallbackResponse {
+    pub token: String,
+    pub expire_time: chrono::DateTime<chrono::Utc>,
+    pub user_id: Uuid,
+    pub username: String,
+    pub linked: bool,
+}
+
+fn generate_oauth_state() -> String {
+    use rand::RngCore;
+    let mut bytes = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, bytes)
+}
+
+use axum::Json;
