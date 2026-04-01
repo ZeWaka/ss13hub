@@ -1,6 +1,9 @@
+use axum::body::Bytes;
 use axum::extract::{ConnectInfo, Query, State};
+use axum::http::HeaderMap;
 use axum::Json;
 use rand::RngCore;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use uuid::Uuid;
@@ -8,6 +11,24 @@ use uuid::Uuid;
 use crate::auth::extractors::SessionUser;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
+
+/// Parse a request body as JSON if Content-Type is application/json,
+/// otherwise fall back to form-urlencoded (for BYOND world.Export compatibility).
+fn parse_json_or_form<T: DeserializeOwned>(headers: &HeaderMap, body: &Bytes) -> AppResult<T> {
+    let is_json = headers
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .map(|ct| ct.to_lowercase().contains("application/json"))
+        .unwrap_or(false);
+
+    if is_json {
+        serde_json::from_slice(body)
+            .map_err(|e| AppError::BadRequest(format!("invalid JSON: {e}")))
+    } else {
+        serde_urlencoded::from_bytes(body)
+            .map_err(|e| AppError::BadRequest(format!("invalid form data: {e}")))
+    }
+}
 
 use super::queries;
 
@@ -70,8 +91,10 @@ pub struct AuthenticateResponse {
 
 pub async fn authenticate(
     State(state): State<AppState>,
-    Json(req): Json<AuthenticateRequest>,
+    headers: HeaderMap,
+    body: Bytes,
 ) -> AppResult<Json<AuthenticateResponse>> {
+    let req: AuthenticateRequest = parse_json_or_form(&headers, &body)?;
     let claimed_server_id: Uuid = req
         .server_id
         .parse()

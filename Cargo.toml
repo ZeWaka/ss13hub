@@ -60,6 +60,7 @@ async-trait = "0.1"
 
 # URL encoding
 urlencoding = "2"
+serde_urlencoded = "0.7.1"
 
 [dev-dependencies]
 http-body-util = "0.1"
