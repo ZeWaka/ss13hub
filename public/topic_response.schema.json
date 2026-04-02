@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SS13Hub Topic Response",
+  "description": "The JSON response expected by SS13Hub when polling a game server via BYOND Topic.",
+  "type": "object",
+  "required": ["pop", "display_name", "language"],
+  "properties": {
+    "pop": {
+      "type": "integer",
+      "description": "The number of players currently connected to the server."
+    },
+    "display_name": {
+      "type": "string",
+      "description": "The display name of the server.",
+      "maxLength": 128
+    },
+    "language": {
+      "type": "string",
+      "description": "The language of the server as an ISO 639-1 code (e.g. \"en\", \"ru\", \"es\").",
+      "pattern": "^[a-z]{2}$"
+    },
+    "pop_cap": {
+      "type": "integer",
+      "description": "The maximum number of players allowed on the server."
+    },
+    "network_identifier": {
+      "type": "string",
+      "description": "An identifier for the network of servers this server belongs to."
+    },
+    "server_tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Tags describing the server, from a predefined list."
+    },
+    "client_version": {
+      "type": "string",
+      "description": "The required BYOND client version in \"major.minor\" format.",
+      "pattern": "^\\d+\\.\\d+$"
+    },
+    "round": {
+      "type": "object",
+      "description": "Information about the current round. All fields are optional.",
+      "properties": {
+        "map_name": {
+          "type": "string",
+          "description": "The name of the map currently being played."
+        },
+        "duration": {
+          "type": "number",
+          "description": "How long the current round has been running, in deciseconds."
+        },
+        "id": {
+          "type": "string",
+          "description": "The unique identifier of the current round."
+        },
+        "security_level": {
+          "type": "string",
+          "description": "The current security level of the round."
+        },
+        "gamemode": {
+          "type": "string",
+          "description": "The current gamemode being played."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

@@ -68,6 +68,54 @@ where
     }
 }
 
+/// Sanitize a ServerStatus after deserialization from a Topic response.
+/// Truncates strings, clamps numbers, and filters tags.
+pub fn sanitize_status(status: &mut ServerStatus) {
+    truncate(&mut status.display_name, 128);
+    // Validate language as ISO 639-1 (2 lowercase alpha chars)
+    if status.language.len() != 2 || !status.language.chars().all(|c| c.is_ascii_lowercase()) {
+        status.language = "en".to_string();
+    }
+    if status.pop < 0 {
+        status.pop = 0;
+    }
+    if let Some(ref mut cap) = status.pop_cap {
+        if *cap < 0 {
+            *cap = 0;
+        }
+    }
+    if let Some(ref mut tags) = status.server_tags {
+        *tags = filter_tags(tags);
+        tags.truncate(10);
+    }
+    if let Some(ref mut v) = status.network_identifier {
+        truncate(v, 64);
+    }
+    if let Some(ref mut v) = status.client_version {
+        truncate(v, 32);
+    }
+    if let Some(ref mut round) = status.round {
+        if let Some(ref mut v) = round.map_name {
+            truncate(v, 64);
+        }
+        if let Some(ref mut v) = round.gamemode {
+            truncate(v, 64);
+        }
+        if let Some(ref mut v) = round.security_level {
+            truncate(v, 32);
+        }
+        if let Some(ref mut v) = round.id {
+            truncate(v, 32);
+        }
+    }
+}
+
+fn truncate(s: &mut String, max: usize) {
+    if s.len() > max {
+        s.truncate(max);
+    }
+}
+
 pub const ALLOWED_TAGS: &[&str] = &[
     "total conversion",
     "18+",

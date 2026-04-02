@@ -22,7 +22,8 @@ pub async fn poll_server(addr: SocketAddr, query_code: String) -> anyhow::Result
             if s.ends_with('\0') {
                 s.pop();
             }
-            let status: ServerStatus = serde_json::from_str(&s)?;
+            let mut status: ServerStatus = serde_json::from_str(&s)?;
+            super::sanitize_status(&mut status);
             Ok(status)
         }
         http2byond::ByondTopicValue::Number(n) => Err(anyhow::anyhow!(

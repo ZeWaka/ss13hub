@@ -124,6 +124,8 @@ pub struct AuthenticateResponse {
     pub key: Option<String>,
     /// The SS13Hub username.
     pub username: String,
+    /// Account creation timestamp.
+    pub created_at: chrono::DateTime<chrono::Utc>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hwid: Option<String>,
 }
@@ -157,10 +159,15 @@ pub async fn authenticate(
         return Err(AppError::Forbidden);
     }
 
-    let username = sqlx::query_scalar::<_, String>("SELECT username FROM users WHERE id = $1")
-        .bind(ticket.user_id)
-        .fetch_one(&state.pool)
-        .await?;
+    let user_row = sqlx::query_as::<_, UserAuthRow>(
+        "SELECT username, created_at FROM users WHERE id = $1",
+    )
+    .bind(ticket.user_id)
+    .fetch_one(&state.pool)
+    .await?;
+
+    let username = user_row.username;
+    let created_at = user_row.created_at;
 
     let bab_account = sqlx::query_as::<_, BabAccountRow>(
         "SELECT provider_user_id, provider_username FROM external_accounts WHERE user_id = $1 AND provider = 'bab'",
@@ -194,6 +201,7 @@ pub async fn authenticate(
         ckey,
         key,
         username,
+        created_at,
         hwid,
     }))
 }
@@ -327,6 +335,12 @@ pub async fn list_servers(
         .collect();
 
     Ok(Json(listing))
+}
+
+#[derive(sqlx::FromRow)]
+struct UserAuthRow {
+    username: String,
+    created_at: chrono::DateTime<chrono::Utc>,
 }
 
 #[derive(sqlx::FromRow)]
