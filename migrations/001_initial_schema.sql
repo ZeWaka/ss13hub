@@ -74,6 +74,7 @@ CREATE TABLE servers (
     version VARCHAR(64),
     last_heartbeat TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     active BOOLEAN NOT NULL DEFAULT TRUE,
+    source VARCHAR(16) NOT NULL DEFAULT 'ss13lib',
     status JSONB,
     last_status_update TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

@@ -137,6 +137,7 @@ pub struct ServerListRow {
     pub version: Option<String>,
     pub last_heartbeat: DateTime<Utc>,
     pub active: bool,
+    pub source: String,
     pub status: Option<serde_json::Value>,
     pub last_status_update: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
@@ -144,7 +145,7 @@ pub struct ServerListRow {
 
 pub async fn list_servers(pool: &PgPool) -> AppResult<Vec<ServerListRow>> {
     let servers = sqlx::query_as::<_, ServerListRow>(
-        "SELECT id, address, port, version, last_heartbeat, active, status, last_status_update, created_at FROM servers ORDER BY active DESC, last_heartbeat DESC",
+        "SELECT id, address, port, version, last_heartbeat, active, source, status, last_status_update, created_at FROM servers ORDER BY active DESC, last_heartbeat DESC",
     )
     .fetch_all(pool)
     .await?;

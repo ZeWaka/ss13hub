@@ -1,7 +1,7 @@
+use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, Query, State};
 use axum::http::HeaderMap;
-use axum::Json;
 use rand::RngCore;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -22,8 +22,7 @@ fn parse_json_or_form<T: DeserializeOwned>(headers: &HeaderMap, body: &Bytes) ->
         .unwrap_or(false);
 
     if is_json {
-        serde_json::from_slice(body)
-            .map_err(|e| AppError::BadRequest(format!("invalid JSON: {e}")))
+        serde_json::from_slice(body).map_err(|e| AppError::BadRequest(format!("invalid JSON: {e}")))
     } else {
         serde_urlencoded::from_bytes(body)
             .map_err(|e| AppError::BadRequest(format!("invalid form data: {e}")))
@@ -108,12 +107,10 @@ pub async fn authenticate(
         return Err(AppError::Forbidden);
     }
 
-    let username = sqlx::query_scalar::<_, String>(
-        "SELECT username FROM users WHERE id = $1",
-    )
-    .bind(ticket.user_id)
-    .fetch_one(&state.pool)
-    .await?;
+    let username = sqlx::query_scalar::<_, String>("SELECT username FROM users WHERE id = $1")
+        .bind(ticket.user_id)
+        .fetch_one(&state.pool)
+        .await?;
 
     let ckey = sqlx::query_scalar::<_, String>(
         "SELECT provider_user_id FROM external_accounts WHERE user_id = $1 AND provider = 'bab'",
@@ -129,15 +126,11 @@ pub async fn authenticate(
 
     // Look up the anonymized HWID value to send to the game server
     let hwid = if let Some(hwid_id) = ticket.hwid_id {
-        sqlx::query_scalar::<_, Vec<u8>>(
-            "SELECT value FROM hwids WHERE id = $1",
-        )
-        .bind(hwid_id)
-        .fetch_optional(&state.pool)
-        .await?
-        .map(|bytes| {
-            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes)
-        })
+        sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM hwids WHERE id = $1")
+            .bind(hwid_id)
+            .fetch_optional(&state.pool)
+            .await?
+            .map(|bytes| base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes))
     } else {
         None
     };
@@ -214,4 +207,55 @@ pub async fn join(
     Ok(Json(JoinResponse {
         auth_ticket: ticket,
     }))
+}
+
+pub async fn list_servers(
+    State(state): State<AppState>,
+) -> AppResult<Json<Vec<serde_json::Value>>> {
+    let servers = queries::get_active_servers(&state.pool).await?;
+
+    let listing: Vec<serde_json::Value> = servers
+        .into_iter()
+        .map(|server| {
+            let status: Option<super::ServerStatus> = server
+                .status
+                .as_ref()
+                .and_then(|v| serde_json::from_value(v.clone()).ok());
+
+            let (name, players, topic_status) = if let Some(ref s) = status {
+                let round = s.round.as_ref();
+                let topic = serde_json::json!({
+                    "round_id": round.and_then(|r| r.id.as_deref()).and_then(|id| id.parse::<i64>().ok()),
+                    "mode": round.and_then(|r| r.gamemode.as_deref()),
+                    "map_name": round.and_then(|r| r.map_name.as_deref()),
+                    "round_duration": round.and_then(|r| r.duration),
+                    "players": s.pop,
+                    "popcap": s.pop_cap,
+                    "security_level": round.and_then(|r| r.security_level.as_deref()),
+                    "version": s.client_version,
+                    "tags": s.server_tags.as_deref().map(super::filter_tags),
+                });
+                (s.display_name.clone(), s.pop, Some(topic))
+            } else {
+                (format!("{}:{}", server.address.ip(), server.port), 0, None)
+            };
+
+            let auth_methods: Vec<&str> = match server.source.as_str() {
+                "ss13lib" => vec!["hub", "byond"],
+                _ => vec!["byond"],
+            };
+
+            serde_json::json!({
+                "name": name,
+                "address": format!("{}:{}", server.address.ip(), server.port),
+                "online": true,
+                "status": "",
+                "players": players,
+                "topic_status": topic_status,
+                "auth_methods": auth_methods,
+            })
+        })
+        .collect();
+
+    Ok(Json(listing))
 }

@@ -16,6 +16,17 @@ pub struct Config {
     pub topic: TopicConfig,
     #[serde(default)]
     pub background: BackgroundConfig,
+    #[serde(default)]
+    pub scraper: Option<ScraperConfig>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ScraperConfig {
+    /// URL of the byond-hub-scraper API (e.g. "http://localhost:3333")
+    pub url: String,
+    /// How often to fetch from the scraper, in seconds
+    #[serde(default = "default_scraper_interval")]
+    pub poll_interval_secs: u64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -163,6 +174,9 @@ fn default_heartbeat_timeout() -> u64 {
 }
 fn default_ip_retention_days() -> u64 {
     14
+}
+fn default_scraper_interval() -> u64 {
+    60
 }
 
 impl Default for AuthConfig {

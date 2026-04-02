@@ -21,6 +21,8 @@ pub struct ServerStatus {
     pub network_identifier: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server_tags: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_round")]
     pub round: Option<RoundInfo>,
 }
@@ -52,12 +54,34 @@ where
     }
 }
 
+pub const ALLOWED_TAGS: &[&str] = &[
+    "total conversion",
+    "18+",
+    "nsfw",
+    "traditional",
+    "roleplay",
+    "combat",
+    "grimdark",
+    "persistent",
+    "experimental",
+    "casual",
+];
+
+/// Filter a list of tags to only include approved values.
+pub fn filter_tags(tags: &[String]) -> Vec<String> {
+    tags.iter()
+        .filter(|t| ALLOWED_TAGS.contains(&t.as_str()))
+        .cloned()
+        .collect()
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         // Game-server-facing endpoints (match ss13lib wire format)
         .route("/api/server/handshake", get(handlers::handshake))
         .route("/api/server/heartbeat", get(handlers::heartbeat))
         .route("/api/server/authenticate", post(handlers::authenticate))
-        // Launcher endpoint
+        // Launcher endpoints
         .route("/api/session/join", post(handlers::join))
+        .route("/api/servers", get(handlers::list_servers))
 }

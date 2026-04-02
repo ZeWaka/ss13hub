@@ -13,6 +13,7 @@ pub struct ServerRow {
     pub version: Option<String>,
     pub last_heartbeat: DateTime<Utc>,
     pub active: bool,
+    pub source: String,
     pub status: Option<serde_json::Value>,
     pub last_status_update: Option<DateTime<Utc>>,
 }
@@ -71,7 +72,7 @@ pub async fn deactivate_stale_servers(pool: &PgPool, timeout_secs: i64) -> anyho
 /// Get all active servers.
 pub async fn get_active_servers(pool: &PgPool) -> AppResult<Vec<ServerRow>> {
     let servers = sqlx::query_as::<_, ServerRow>(
-        "SELECT id, address, port, version, last_heartbeat, active, status, last_status_update FROM servers WHERE active = TRUE",
+        "SELECT id, address, port, version, last_heartbeat, active, source, status, last_status_update FROM servers WHERE active = TRUE",
     )
     .fetch_all(pool)
     .await?;
@@ -81,7 +82,7 @@ pub async fn get_active_servers(pool: &PgPool) -> AppResult<Vec<ServerRow>> {
 /// Look up a server by its UUID.
 pub async fn get_server_by_id(pool: &PgPool, server_id: Uuid) -> AppResult<Option<ServerRow>> {
     let server = sqlx::query_as::<_, ServerRow>(
-        "SELECT id, address, port, version, last_heartbeat, active, status, last_status_update FROM servers WHERE id = $1",
+        "SELECT id, address, port, version, last_heartbeat, active, source, status, last_status_update FROM servers WHERE id = $1",
     )
     .bind(server_id)
     .fetch_optional(pool)

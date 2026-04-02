@@ -38,3 +38,9 @@ query_code = "ss13hub"
 cleanup_interval_secs = 3600
 heartbeat_timeout_secs = 120
 ip_retention_days = 14
+
+# Optional: sync servers from a byond-hub-scraper instance.
+# Omit this section entirely to disable scraper sync.
+# [scraper]
+# url = "http://localhost:3333"
+# poll_interval_secs = 60
