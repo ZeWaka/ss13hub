@@ -22,7 +22,7 @@ services:
       - "${HUB_PORT:-3000}:3000"
     environment:
       SS13HUB_CONFIG: /app/config.toml
-      SS13HUB_DATABASE__URL: postgres://ss13hub:${DB_PASSWORD:-ss13hub}@db/ss13hub
+      SS13HUB_DATABASE__URL: postgres://ss13hub:${DB_PASSWORD:-ss13hub}@hub-db/ss13hub
     volumes:
       - ./config.toml:/app/config.toml:ro
 

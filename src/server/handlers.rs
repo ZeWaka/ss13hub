@@ -31,6 +31,24 @@ fn parse_json_or_form<T: DeserializeOwned>(headers: &HeaderMap, body: &Bytes) ->
 
 use super::queries;
 
+/// Extract the real client IP, preferring X-Forwarded-For / X-Real-IP over ConnectInfo.
+fn real_ip(headers: &HeaderMap, connect_addr: SocketAddr) -> std::net::IpAddr {
+    // X-Forwarded-For can contain multiple IPs; the first is the original client
+    if let Some(forwarded) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
+        if let Some(first) = forwarded.split(',').next() {
+            if let Ok(ip) = first.trim().parse::<std::net::IpAddr>() {
+                return ip;
+            }
+        }
+    }
+    if let Some(real_ip) = headers.get("x-real-ip").and_then(|v| v.to_str().ok()) {
+        if let Ok(ip) = real_ip.trim().parse::<std::net::IpAddr>() {
+            return ip;
+        }
+    }
+    connect_addr.ip()
+}
+
 #[derive(Deserialize)]
 pub struct HandshakeQuery {
     pub port: i32,
@@ -44,12 +62,14 @@ pub struct HandshakeResponse {
 
 pub async fn handshake(
     State(state): State<AppState>,
+    headers: HeaderMap,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Query(query): Query<HandshakeQuery>,
 ) -> AppResult<Json<HandshakeResponse>> {
+    let client_ip = real_ip(&headers, addr);
     let server_id = queries::register_or_get_server(
         &state.pool,
-        addr.ip(),
+        client_ip,
         query.port,
         query.version.as_deref(),
     )
@@ -67,10 +87,12 @@ pub struct HeartbeatQuery {
 
 pub async fn heartbeat(
     State(state): State<AppState>,
+    headers: HeaderMap,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Query(query): Query<HeartbeatQuery>,
 ) -> AppResult<()> {
-    queries::mark_heartbeat(&state.pool, addr.ip(), query.port).await?;
+    let client_ip = real_ip(&headers, addr);
+    queries::mark_heartbeat(&state.pool, client_ip, query.port).await?;
     Ok(())
 }
 
