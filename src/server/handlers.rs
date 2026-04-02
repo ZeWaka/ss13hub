@@ -118,7 +118,11 @@ pub struct AuthenticateRequest {
 
 #[derive(Serialize)]
 pub struct AuthenticateResponse {
-    pub ckey_to_use: String,
+    /// The BYOND ckey (provider_user_id from BAB), or null if no BYOND account linked.
+    pub ckey: Option<String>,
+    /// The BYOND display key (provider_username from BAB), or null if no BYOND account linked.
+    pub key: Option<String>,
+    /// The SS13Hub username.
     pub username: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hwid: Option<String>,
@@ -158,17 +162,15 @@ pub async fn authenticate(
         .fetch_one(&state.pool)
         .await?;
 
-    let ckey = sqlx::query_scalar::<_, String>(
-        "SELECT provider_user_id FROM external_accounts WHERE user_id = $1 AND provider = 'bab'",
+    let bab_account = sqlx::query_as::<_, BabAccountRow>(
+        "SELECT provider_user_id, provider_username FROM external_accounts WHERE user_id = $1 AND provider = 'bab'",
     )
     .bind(ticket.user_id)
     .fetch_optional(&state.pool)
     .await?;
 
-    let ckey_to_use = match ckey {
-        Some(byond_ckey) => byond_ckey,
-        None => format!("{}_ss13hub", username),
-    };
+    let ckey = bab_account.as_ref().map(|a| a.provider_user_id.clone());
+    let key = bab_account.and_then(|a| a.provider_username);
 
     // Look up the anonymized HWID value to send to the game server
     let hwid = if let Some(hwid_id) = ticket.hwid_id {
@@ -184,12 +186,13 @@ pub async fn authenticate(
     tracing::info!(
         server_id = %claimed_server_id,
         user = %username,
-        ckey = %ckey_to_use,
+        ckey = ?ckey,
         "authenticate success"
     );
 
     Ok(Json(AuthenticateResponse {
-        ckey_to_use,
+        ckey,
+        key,
         username,
         hwid,
     }))
@@ -244,11 +247,9 @@ pub async fn join(
     })?;
 
     let hwid_id = if let Some(ref hwid_b64) = req.hwid {
-        let hwid_bytes = base64::Engine::decode(
-            &base64::engine::general_purpose::STANDARD,
-            hwid_b64,
-        )
-        .map_err(|_| AppError::BadRequest("invalid hwid encoding".into()))?;
+        let hwid_bytes =
+            base64::Engine::decode(&base64::engine::general_purpose::STANDARD, hwid_b64)
+                .map_err(|_| AppError::BadRequest("invalid hwid encoding".into()))?;
 
         Some(super::hwid::get_or_add_hwid(&state.pool, user.user_id, &hwid_bytes).await?)
     } else {
@@ -326,4 +327,10 @@ pub async fn list_servers(
         .collect();
 
     Ok(Json(listing))
+}
+
+#[derive(sqlx::FromRow)]
+struct BabAccountRow {
+    provider_user_id: String,
+    provider_username: Option<String>,
 }

@@ -9,8 +9,7 @@ use helpers::*;
 #[sqlx::test(migrations = "./migrations")]
 async fn join_and_authenticate(pool: PgPool) {
     let app = test_app(pool.clone());
-    let (_uid, token) =
-        register_and_login(&app, "alice", "alice@test.com", "password123").await;
+    let (_uid, token) = register_and_login(&app, "alice", "alice@test.com", "password123").await;
 
     // Insert a test server directly in DB (handshake needs ConnectInfo)
     let server_id = insert_test_server(&pool, 1337).await;
@@ -33,15 +32,14 @@ async fn join_and_authenticate(pool: PgPool) {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["username"], "alice");
-    // No linked BYOND account, so ckey falls back to {username}_ss13hub
-    assert_eq!(body["ckey_to_use"], "alice_ss13hub");
+    // No linked BYOND account, so ckey falls back to {username}_hub
+    assert_eq!(body["ckey_to_use"], "alice_hub");
 }
 
 #[sqlx::test(migrations = "./migrations")]
 async fn ticket_reuse_rejected(pool: PgPool) {
     let app = test_app(pool.clone());
-    let (_uid, token) =
-        register_and_login(&app, "alice", "alice@test.com", "password123").await;
+    let (_uid, token) = register_and_login(&app, "alice", "alice@test.com", "password123").await;
     let server_id = insert_test_server(&pool, 1337).await;
 
     let (_, body) = post_json_auth(
@@ -75,8 +73,7 @@ async fn ticket_reuse_rejected(pool: PgPool) {
 #[sqlx::test(migrations = "./migrations")]
 async fn ticket_wrong_server_id(pool: PgPool) {
     let app = test_app(pool.clone());
-    let (_uid, token) =
-        register_and_login(&app, "alice", "alice@test.com", "password123").await;
+    let (_uid, token) = register_and_login(&app, "alice", "alice@test.com", "password123").await;
     let _server_id = insert_test_server(&pool, 1337).await;
 
     let (_, body) = post_json_auth(
@@ -117,8 +114,7 @@ async fn ticket_bogus_rejected(pool: PgPool) {
 #[sqlx::test(migrations = "./migrations")]
 async fn join_nonexistent_server(pool: PgPool) {
     let app = test_app(pool);
-    let (_uid, token) =
-        register_and_login(&app, "alice", "alice@test.com", "password123").await;
+    let (_uid, token) = register_and_login(&app, "alice", "alice@test.com", "password123").await;
 
     let (status, _) = post_json_auth(
         &app,
@@ -133,8 +129,7 @@ async fn join_nonexistent_server(pool: PgPool) {
 #[sqlx::test(migrations = "./migrations")]
 async fn authenticate_with_linked_byond_account(pool: PgPool) {
     let app = test_app(pool.clone());
-    let (uid, token) =
-        register_and_login(&app, "alice", "alice@test.com", "password123").await;
+    let (uid, token) = register_and_login(&app, "alice", "alice@test.com", "password123").await;
     let server_id = insert_test_server(&pool, 1337).await;
 
     sqlx::query(
@@ -172,8 +167,7 @@ async fn authenticate_with_linked_byond_account(pool: PgPool) {
 #[sqlx::test(migrations = "./migrations")]
 async fn join_with_hwid(pool: PgPool) {
     let app = test_app(pool.clone());
-    let (_uid, token) =
-        register_and_login(&app, "alice", "alice@test.com", "password123").await;
+    let (_uid, token) = register_and_login(&app, "alice", "alice@test.com", "password123").await;
     let server_id = insert_test_server(&pool, 1337).await;
 
     let hwid_b64 = base64::Engine::encode(
@@ -190,11 +184,10 @@ async fn join_with_hwid(pool: PgPool) {
     assert_eq!(status, StatusCode::OK);
     assert!(body["auth_ticket"].is_string());
 
-    let hwid_count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM hwid_users")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let hwid_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM hwid_users")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(hwid_count, 1);
 }
 
