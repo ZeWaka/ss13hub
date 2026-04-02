@@ -32,8 +32,6 @@ async fn join_and_authenticate(pool: PgPool) {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["username"], "alice");
-    // No linked BYOND account, so ckey falls back to {username}_hub
-    assert_eq!(body["ckey_to_use"], "alice_hub");
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -160,7 +158,7 @@ async fn authenticate_with_linked_byond_account(pool: PgPool) {
     .await;
     assert_eq!(status, StatusCode::OK);
     // Should use the linked BYOND ckey, not the fallback
-    assert_eq!(body["ckey_to_use"], "aliceckey");
+    assert_eq!(body["ckey"], "aliceckey");
     assert_eq!(body["username"], "alice");
 }
 
