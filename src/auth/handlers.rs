@@ -25,6 +25,7 @@ pub async fn register(
     State(state): State<AppState>,
     Json(req): Json<RegisterRequest>,
 ) -> AppResult<Json<RegisterResponse>> {
+    tracing::info!(username = %req.username, email = %req.email, "register request");
     let config = &state.config.auth;
 
     if req.username.len() < config.min_username_length
@@ -134,6 +135,7 @@ pub async fn login(
     State(state): State<AppState>,
     Json(req): Json<LoginRequest>,
 ) -> AppResult<Json<LoginResponse>> {
+    tracing::info!(user = %req.username_or_email, "login attempt");
     let user = sqlx::query_as::<_, UserAuthRow>(
         r#"
         SELECT id, username, email, password_hash, email_confirmed,
@@ -187,6 +189,8 @@ pub async fn login(
     )
     .await?;
 
+    tracing::info!(user = %user.username, user_id = %user.id, "login success");
+
     Ok(Json(LoginResponse {
         token,
         expire_time,
@@ -196,6 +200,7 @@ pub async fn login(
 }
 
 pub async fn logout(State(state): State<AppState>, user: SessionUser) -> AppResult<()> {
+    tracing::info!(user = %user.username, "logout");
     session::invalidate_session(&state.pool, &user.token).await?;
     Ok(())
 }

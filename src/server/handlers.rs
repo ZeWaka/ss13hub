@@ -67,6 +67,12 @@ pub async fn handshake(
     Query(query): Query<HandshakeQuery>,
 ) -> AppResult<Json<HandshakeResponse>> {
     let client_ip = real_ip(&headers, addr);
+    tracing::info!(
+        ip = %client_ip,
+        port = query.port,
+        version = ?query.version,
+        "server handshake"
+    );
     let server_id = queries::register_or_get_server(
         &state.pool,
         client_ip,
@@ -74,6 +80,13 @@ pub async fn handshake(
         query.version.as_deref(),
     )
     .await?;
+
+    tracing::info!(
+        ip = %client_ip,
+        port = query.port,
+        server_id = %server_id,
+        "server registered"
+    );
 
     Ok(Json(HandshakeResponse {
         server_id: server_id.to_string(),
@@ -92,6 +105,7 @@ pub async fn heartbeat(
     Query(query): Query<HeartbeatQuery>,
 ) -> AppResult<()> {
     let client_ip = real_ip(&headers, addr);
+    tracing::debug!(ip = %client_ip, port = query.port, "heartbeat");
     queries::mark_heartbeat(&state.pool, client_ip, query.port).await?;
     Ok(())
 }
@@ -116,6 +130,8 @@ pub async fn authenticate(
     body: Bytes,
 ) -> AppResult<Json<AuthenticateResponse>> {
     let req: AuthenticateRequest = parse_json_or_form(&headers, &body)?;
+    tracing::info!(server_id = %req.server_id, "authenticate request");
+
     let claimed_server_id: Uuid = req
         .server_id
         .parse()
@@ -123,9 +139,17 @@ pub async fn authenticate(
 
     let ticket = queries::consume_auth_ticket(&state.pool, &req.auth_ticket)
         .await?
-        .ok_or(AppError::Forbidden)?;
+        .ok_or_else(|| {
+            tracing::warn!(server_id = %req.server_id, "authenticate failed: invalid or expired ticket");
+            AppError::Forbidden
+        })?;
 
     if ticket.server_id != claimed_server_id {
+        tracing::warn!(
+            claimed = %claimed_server_id,
+            actual = %ticket.server_id,
+            "authenticate failed: server_id mismatch"
+        );
         return Err(AppError::Forbidden);
     }
 
@@ -157,6 +181,13 @@ pub async fn authenticate(
         None
     };
 
+    tracing::info!(
+        server_id = %claimed_server_id,
+        user = %username,
+        ckey = %ckey_to_use,
+        "authenticate success"
+    );
+
     Ok(Json(AuthenticateResponse {
         ckey_to_use,
         username,
@@ -182,6 +213,13 @@ pub async fn join(
     user: SessionUser,
     Json(req): Json<JoinRequest>,
 ) -> AppResult<Json<JoinResponse>> {
+    tracing::info!(
+        user = %user.username,
+        server = %req.server_ip,
+        port = req.server_port,
+        "join request"
+    );
+
     let server_ip: std::net::IpAddr = req
         .server_ip
         .parse()
@@ -195,7 +233,15 @@ pub async fn join(
     .bind(req.server_port)
     .fetch_optional(&state.pool)
     .await?
-    .ok_or(AppError::NotFound)?;
+    .ok_or_else(|| {
+        tracing::warn!(
+            user = %user.username,
+            server = %req.server_ip,
+            port = req.server_port,
+            "join failed: server not found"
+        );
+        AppError::NotFound
+    })?;
 
     let hwid_id = if let Some(ref hwid_b64) = req.hwid {
         let hwid_bytes = base64::Engine::decode(

@@ -33,12 +33,26 @@ pub struct RoundInfo {
     pub map_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_string_or_number")]
     pub id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_string_or_number")]
     pub security_level: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gamemode: Option<String>,
+}
+
+/// Deserialize a value that may be a string, number, or null into Option<String>.
+fn deserialize_string_or_number<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    match value {
+        serde_json::Value::String(s) => Ok(Some(s)),
+        serde_json::Value::Number(n) => Ok(Some(n.to_string())),
+        serde_json::Value::Null => Ok(None),
+        other => Ok(Some(other.to_string())),
+    }
 }
 
 /// Deserialize round info, falling back to None if the value is not a valid object
@@ -67,11 +81,11 @@ pub const ALLOWED_TAGS: &[&str] = &[
     "casual",
 ];
 
-/// Filter a list of tags to only include approved values.
+/// Filter and normalize tags to only include approved values (lowercased).
 pub fn filter_tags(tags: &[String]) -> Vec<String> {
     tags.iter()
+        .map(|t| t.to_lowercase())
         .filter(|t| ALLOWED_TAGS.contains(&t.as_str()))
-        .cloned()
         .collect()
 }
 
