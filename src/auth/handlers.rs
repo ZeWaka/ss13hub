@@ -1,5 +1,5 @@
-use axum::extract::State;
 use axum::Json;
+use axum::extract::State;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -92,9 +92,8 @@ pub async fn register(
     let email_sender = state.email_sender.clone();
     let email = req.email.clone();
     tokio::spawn(async move {
-        let body = format!(
-            "Welcome to SS13Hub! Please confirm your email using this token: {token}"
-        );
+        let body =
+            format!("Welcome to SS13Hub! Please confirm your email using this token: {token}");
         if let Err(e) = email_sender
             .send_email(&email, "Confirm your SS13Hub account", &body)
             .await
@@ -168,14 +167,15 @@ pub async fn login(
     }
 
     if state.config.auth.require_email_confirmation && !user.email_confirmed {
-        return Err(AppError::BadRequest(
-            "email not confirmed".into(),
-        ));
+        return Err(AppError::BadRequest("email not confirmed".into()));
     }
 
-    let (token, expire_time) =
-        session::create_session(&state.pool, user.id, state.config.auth.session_lifetime_days)
-            .await?;
+    let (token, expire_time) = session::create_session(
+        &state.pool,
+        user.id,
+        state.config.auth.session_lifetime_days,
+    )
+    .await?;
 
     audit::log_action(
         &state.pool,
@@ -195,12 +195,28 @@ pub async fn login(
     }))
 }
 
-pub async fn logout(
-    State(state): State<AppState>,
-    user: SessionUser,
-) -> AppResult<()> {
+pub async fn logout(State(state): State<AppState>, user: SessionUser) -> AppResult<()> {
     session::invalidate_session(&state.pool, &user.token).await?;
     Ok(())
+}
+
+pub async fn refresh(
+    State(state): State<AppState>,
+    user: SessionUser,
+) -> AppResult<Json<LoginResponse>> {
+    let (token, expire_time) = session::refresh_session(
+        &state.pool,
+        &user.token,
+        state.config.auth.session_lifetime_days,
+    )
+    .await?;
+
+    Ok(Json(LoginResponse {
+        token,
+        expire_time,
+        user_id: user.user_id,
+        username: user.username,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -276,12 +292,10 @@ pub async fn forgot_password(
     Json(req): Json<ForgotPasswordRequest>,
 ) -> AppResult<()> {
     // Always return 200 to avoid leaking email existence
-    let user = sqlx::query_scalar::<_, Uuid>(
-        "SELECT id FROM users WHERE email = $1",
-    )
-    .bind(&req.email)
-    .fetch_optional(&state.pool)
-    .await?;
+    let user = sqlx::query_scalar::<_, Uuid>("SELECT id FROM users WHERE email = $1")
+        .bind(&req.email)
+        .fetch_optional(&state.pool)
+        .await?;
 
     if let Some(user_id) = user {
         let token = generate_random_token();

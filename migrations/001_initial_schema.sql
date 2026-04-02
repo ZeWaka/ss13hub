@@ -1,4 +1,3 @@
--- Users
 CREATE TABLE users (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     username VARCHAR(255) NOT NULL UNIQUE,
@@ -14,7 +13,6 @@ CREATE TABLE users (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Username history
 CREATE TABLE username_history (
     id BIGSERIAL PRIMARY KEY,
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -23,7 +21,6 @@ CREATE TABLE username_history (
 );
 CREATE INDEX idx_username_history_user ON username_history(user_id);
 
--- Roles
 CREATE TABLE roles (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     name VARCHAR(255) NOT NULL UNIQUE
@@ -36,7 +33,6 @@ CREATE TABLE user_roles (
     PRIMARY KEY (user_id, role_id)
 );
 
--- Sessions
 CREATE TABLE sessions (
     id BIGSERIAL PRIMARY KEY,
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -48,7 +44,6 @@ CREATE INDEX idx_sessions_token ON sessions(token);
 CREATE INDEX idx_sessions_user ON sessions(user_id);
 CREATE INDEX idx_sessions_expires ON sessions(expires_at);
 
--- Auth tickets
 CREATE TABLE auth_tickets (
     id BIGSERIAL PRIMARY KEY,
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -61,7 +56,6 @@ CREATE TABLE auth_tickets (
 );
 CREATE INDEX idx_auth_tickets_ticket ON auth_tickets(ticket);
 
--- External accounts
 CREATE TABLE external_accounts (
     id BIGSERIAL PRIMARY KEY,
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -73,7 +67,6 @@ CREATE TABLE external_accounts (
 );
 CREATE INDEX idx_external_accounts_user ON external_accounts(user_id);
 
--- Servers
 CREATE TABLE servers (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     address INET NOT NULL,
@@ -87,7 +80,6 @@ CREATE TABLE servers (
     UNIQUE(address, port)
 );
 
--- Audit logs
 CREATE TABLE audit_logs (
     id BIGSERIAL PRIMARY KEY,
     target_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
@@ -100,7 +92,6 @@ CREATE TABLE audit_logs (
 CREATE INDEX idx_audit_logs_target ON audit_logs(target_user_id);
 CREATE INDEX idx_audit_logs_created ON audit_logs(created_at);
 
--- HWIDs
 CREATE TABLE hwids (
     id BIGSERIAL PRIMARY KEY,
     type_code INTEGER NOT NULL DEFAULT 1,
@@ -118,7 +109,6 @@ CREATE TABLE hwid_users (
 CREATE INDEX idx_hwid_users_user ON hwid_users(user_id);
 CREATE INDEX idx_hwid_users_hwid ON hwid_users(hwid_id);
 
--- Password reset tokens
 CREATE TABLE password_reset_tokens (
     id BIGSERIAL PRIMARY KEY,
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -127,7 +117,6 @@ CREATE TABLE password_reset_tokens (
     consumed BOOLEAN NOT NULL DEFAULT FALSE
 );
 
--- Email confirmation tokens
 CREATE TABLE email_confirmation_tokens (
     id BIGSERIAL PRIMARY KEY,
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,

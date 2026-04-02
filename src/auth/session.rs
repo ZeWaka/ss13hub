@@ -27,30 +27,22 @@ pub async fn create_session(
 
     let expires_at = Utc::now() + Duration::days(lifetime_days as i64);
 
-    sqlx::query(
-        "INSERT INTO sessions (user_id, token, expires_at) VALUES ($1, $2, $3)",
-    )
-    .bind(user_id)
-    .bind(&token_bytes[..])
-    .bind(expires_at)
-    .execute(pool)
-    .await?;
+    sqlx::query("INSERT INTO sessions (user_id, token, expires_at) VALUES ($1, $2, $3)")
+        .bind(user_id)
+        .bind(&token_bytes[..])
+        .bind(expires_at)
+        .execute(pool)
+        .await?;
 
-    let token_b64 = base64::Engine::encode(
-        &base64::engine::general_purpose::STANDARD,
-        token_bytes,
-    );
+    let token_b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, token_bytes);
     Ok((token_b64, expires_at))
 }
 
 /// Validate a session token and return the associated user.
 /// Checks token expiry, user existence, admin lock, and security stamp.
 pub async fn validate_session(pool: &PgPool, token_b64: &str) -> AppResult<SessionUser> {
-    let token_bytes = base64::Engine::decode(
-        &base64::engine::general_purpose::STANDARD,
-        token_b64,
-    )
-    .map_err(|_| AppError::Unauthorized)?;
+    let token_bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, token_b64)
+        .map_err(|_| AppError::Unauthorized)?;
 
     let row = sqlx::query_as::<_, SessionRow>(
         r#"
@@ -99,17 +91,35 @@ pub async fn invalidate_user_sessions(pool: &PgPool, user_id: Uuid) -> AppResult
 
 /// Invalidate a single session by token.
 pub async fn invalidate_session(pool: &PgPool, token_b64: &str) -> AppResult<()> {
-    let token_bytes = base64::Engine::decode(
-        &base64::engine::general_purpose::STANDARD,
-        token_b64,
-    )
-    .map_err(|_| AppError::Unauthorized)?;
+    let token_bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, token_b64)
+        .map_err(|_| AppError::Unauthorized)?;
 
     sqlx::query("DELETE FROM sessions WHERE token = $1")
         .bind(&token_bytes[..])
         .execute(pool)
         .await?;
     Ok(())
+}
+
+/// Refresh a session: delete the old token and issue a new one.
+/// Returns (new_token_b64, new_expires_at), or Unauthorized if the old token is invalid.
+pub async fn refresh_session(
+    pool: &PgPool,
+    token_b64: &str,
+    lifetime_days: u64,
+) -> AppResult<(String, DateTime<Utc>)> {
+    let token_bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, token_b64)
+        .map_err(|_| AppError::Unauthorized)?;
+
+    let user_id = sqlx::query_scalar::<_, Uuid>(
+        "DELETE FROM sessions WHERE token = $1 AND expires_at > NOW() RETURNING user_id",
+    )
+    .bind(&token_bytes[..])
+    .fetch_optional(pool)
+    .await?
+    .ok_or(AppError::Unauthorized)?;
+
+    create_session(pool, user_id, lifetime_days).await
 }
 
 /// Delete all expired sessions. Called by the background cleanup task.

@@ -15,6 +15,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/auth/register", post(handlers::register))
         .route("/api/auth/login", post(handlers::login))
         .route("/api/auth/logout", post(handlers::logout))
+        .route("/api/auth/refresh", post(handlers::refresh))
         .route("/api/auth/confirm-email", post(handlers::confirm_email))
         .route("/api/auth/forgot-password", post(handlers::forgot_password))
         .route("/api/auth/reset-password", post(handlers::reset_password))

@@ -7,7 +7,7 @@ The SS13Hub backend, providing for authentication and server listings to [Space 
 ## Setup
 
 1. Set up a postgres database somewhere accessible to the API
-2. Copy config.toml.example to config.toml, providing the database details.
+2. Copy `config.toml.example` to `config.toml`, providing the database details.
 3. Send various API requests, and not see a frontend yet.
 
 ## TODO
