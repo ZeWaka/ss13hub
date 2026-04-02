@@ -146,7 +146,7 @@ fn default_session_days() -> u64 {
     30
 }
 fn default_ticket_seconds() -> u64 {
-    20
+    60
 }
 fn default_min_password() -> usize {
     8
