@@ -6,7 +6,7 @@ services:
       POSTGRES_PASSWORD: ${DB_PASSWORD:-ss13hub}
       POSTGRES_DB: ss13hub
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - hub-pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ss13hub"]
       interval: 5s
@@ -16,7 +16,7 @@ services:
   hub:
     build: https://github.com/hry-gh/ss13hub.git
     depends_on:
-      db:
+      hub-db:
         condition: service_healthy
     ports:
       - "${HUB_PORT:-3000}:3000"
