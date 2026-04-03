@@ -91,7 +91,10 @@ pub async fn topic_poll_loop(state: AppState) {
 
                 tokio::spawn(async move {
                     match poll_server(addr, code).await {
-                        Ok(status) => {
+                        Ok(mut status) => {
+                            if let Some(prev) = cache.read().await.get(&server_id) {
+                                status.backfill_from(prev);
+                            }
                             save_status(&pool, server_id, &status).await;
                             cache.write().await.insert(server_id, status);
                         }

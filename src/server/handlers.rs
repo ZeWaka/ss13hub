@@ -286,12 +286,20 @@ pub async fn join(
     }))
 }
 
+#[derive(Serialize)]
+pub struct ServerListEntry {
+    address: String,
+    auth_methods: Vec<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status: Option<super::ServerStatus>,
+}
+
 pub async fn list_servers(
     State(state): State<AppState>,
-) -> AppResult<Json<Vec<serde_json::Value>>> {
+) -> AppResult<Json<Vec<ServerListEntry>>> {
     let servers = queries::get_active_servers(&state.pool).await?;
 
-    let listing: Vec<serde_json::Value> = servers
+    let listing: Vec<ServerListEntry> = servers
         .into_iter()
         .map(|server| {
             let status: Option<super::ServerStatus> = server
@@ -299,38 +307,21 @@ pub async fn list_servers(
                 .as_ref()
                 .and_then(|v| serde_json::from_value(v.clone()).ok());
 
-            let (name, players, topic_status) = if let Some(ref s) = status {
-                let round = s.round.as_ref();
-                let topic = serde_json::json!({
-                    "round_id": round.and_then(|r| r.id.as_deref()).and_then(|id| id.parse::<i64>().ok()),
-                    "mode": round.and_then(|r| r.gamemode.as_deref()),
-                    "map_name": round.and_then(|r| r.map_name.as_deref()),
-                    "round_duration": round.and_then(|r| r.duration),
-                    "players": s.pop,
-                    "popcap": s.pop_cap,
-                    "security_level": round.and_then(|r| r.security_level.as_deref()),
-                    "version": s.client_version,
-                    "tags": s.server_tags.as_deref().map(super::filter_tags),
-                });
-                (s.display_name.clone(), s.pop, Some(topic))
-            } else {
-                (format!("{}:{}", server.address.ip(), server.port), 0, None)
-            };
-
             let auth_methods: Vec<&str> = match server.source.as_str() {
                 "ss13lib" => vec!["hub", "byond"],
                 _ => vec!["byond"],
             };
 
-            serde_json::json!({
-                "name": name,
-                "address": format!("{}:{}", server.address.ip(), server.port),
-                "online": true,
-                "status": "",
-                "players": players,
-                "topic_status": topic_status,
-                "auth_methods": auth_methods,
-            })
+            let address = status
+                .as_ref()
+                .and_then(|s| s.connection_address.clone())
+                .unwrap_or_else(|| format!("{}:{}", server.address.ip(), server.port));
+
+            ServerListEntry {
+                address,
+                auth_methods,
+                status,
+            }
         })
         .collect();
 

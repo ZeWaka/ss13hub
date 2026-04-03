@@ -3,8 +3,8 @@ pub mod hwid;
 pub mod queries;
 pub mod topic;
 
-use axum::routing::{get, post};
 use axum::Router;
+use axum::routing::{get, post};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::state::AppState;
@@ -23,8 +23,27 @@ pub struct ServerStatus {
     pub server_tags: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_version: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_round")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_round"
+    )]
     pub round: Option<RoundInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connection_address: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub links: Option<Vec<ServerLink>>,
+}
+
+pub const ALLOWED_LINK_TYPES: &[&str] = &["discord", "wiki", "web", "github", "forum", "signal"];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServerLink {
+    pub link: String,
+    #[serde(rename = "type")]
+    pub link_type: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -33,12 +52,62 @@ pub struct RoundInfo {
     pub map_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_string_or_number")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_string_or_number"
+    )]
     pub id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_string_or_number")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_string_or_number"
+    )]
     pub security_level: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gamemode: Option<String>,
+}
+
+impl ServerStatus {
+    /// Fill in any None/empty fields from a previous status, so that transient
+    /// omissions in a Topic response don't wipe out known-good data.
+    pub fn backfill_from(&mut self, prev: &ServerStatus) {
+        self.pop_cap = self.pop_cap.or(prev.pop_cap);
+        self.network_identifier = self
+            .network_identifier
+            .take()
+            .or_else(|| prev.network_identifier.clone());
+        self.server_tags = self.server_tags.take().or_else(|| prev.server_tags.clone());
+        self.client_version = self
+            .client_version
+            .take()
+            .or_else(|| prev.client_version.clone());
+        self.connection_address = self
+            .connection_address
+            .take()
+            .or_else(|| prev.connection_address.clone());
+        self.description = self.description.take().or_else(|| prev.description.clone());
+        self.links = self.links.take().or_else(|| prev.links.clone());
+
+        match (&mut self.round, &prev.round) {
+            (Some(new), Some(old)) => new.backfill_from(old),
+            (None, Some(_)) => self.round = prev.round.clone(),
+            _ => {}
+        }
+    }
+}
+
+impl RoundInfo {
+    fn backfill_from(&mut self, prev: &RoundInfo) {
+        self.map_name = self.map_name.take().or_else(|| prev.map_name.clone());
+        self.id = self.id.take().or_else(|| prev.id.clone());
+        self.security_level = self
+            .security_level
+            .take()
+            .or_else(|| prev.security_level.clone());
+        self.gamemode = self.gamemode.take().or_else(|| prev.gamemode.clone());
+        self.duration = self.duration.or(prev.duration);
+    }
 }
 
 /// Deserialize a value that may be a string, number, or null into Option<String>.
@@ -108,6 +177,19 @@ pub fn sanitize_status(status: &mut ServerStatus) {
             truncate(v, 32);
         }
     }
+    if let Some(ref mut v) = status.connection_address {
+        truncate(v, 128);
+    }
+    if let Some(ref mut v) = status.description {
+        truncate(v, 1024);
+    }
+    if let Some(ref mut links) = status.links {
+        links.retain(|l| ALLOWED_LINK_TYPES.contains(&l.link_type.as_str()));
+        links.truncate(10);
+        for link in links.iter_mut() {
+            truncate(&mut link.link, 256);
+        }
+    }
 }
 
 fn truncate(s: &mut String, max: usize) {
@@ -120,13 +202,14 @@ pub const ALLOWED_TAGS: &[&str] = &[
     "total conversion",
     "18+",
     "nsfw",
-    "traditional",
+    "vanilla",
     "roleplay",
     "combat",
     "grimdark",
     "persistent",
     "experimental",
     "casual",
+    "teams",
 ];
 
 /// Filter and normalize tags to only include approved values (lowercased).
