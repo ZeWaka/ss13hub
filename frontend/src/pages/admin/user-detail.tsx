@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { Section, Stack, Box, Button, Input, LabeledList, Table, NoticeBox } from "tgui-core/components";
-import { getUser, lockUser, setUserNotes, modifyUserRole, getHwidAssociations, type UserDetail, type HwidAssociation } from "../../api/admin";
+import { Section, Stack, Box, Button, LabeledList, Table, NoticeBox } from "tgui-core/components";
+import { getUser, lockUser, setUserNotes, modifyUserRole, getHwidAssociations, type UserDetail } from "../../api/admin";
 import { formatError } from "../../api/client";
 import { useAuth } from "../../hooks/useAuth";
 
