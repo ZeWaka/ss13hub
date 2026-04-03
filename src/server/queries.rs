@@ -116,10 +116,7 @@ pub async fn create_auth_ticket(
 }
 
 /// Consume an auth ticket. Returns (user_id, server_id, hwid_id) if valid.
-pub async fn consume_auth_ticket(
-    pool: &PgPool,
-    ticket: &str,
-) -> AppResult<Option<ConsumedTicket>> {
+pub async fn consume_auth_ticket(pool: &PgPool, ticket: &str) -> AppResult<Option<ConsumedTicket>> {
     let row = sqlx::query_as::<_, ConsumedTicket>(
         r#"
         UPDATE auth_tickets

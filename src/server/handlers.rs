@@ -159,12 +159,11 @@ pub async fn authenticate(
         return Err(AppError::Forbidden);
     }
 
-    let user_row = sqlx::query_as::<_, UserAuthRow>(
-        "SELECT username, created_at FROM users WHERE id = $1",
-    )
-    .bind(ticket.user_id)
-    .fetch_one(&state.pool)
-    .await?;
+    let user_row =
+        sqlx::query_as::<_, UserAuthRow>("SELECT username, created_at FROM users WHERE id = $1")
+            .bind(ticket.user_id)
+            .fetch_one(&state.pool)
+            .await?;
 
     let username = user_row.username;
     let created_at = user_row.created_at;
@@ -229,20 +228,19 @@ pub async fn join(
         "join request"
     );
 
-    let server_id = sqlx::query_scalar::<_, Uuid>(
-        "SELECT id FROM servers WHERE id = $1 AND active = TRUE",
-    )
-    .bind(req.server_id)
-    .fetch_optional(&state.pool)
-    .await?
-    .ok_or_else(|| {
-        tracing::warn!(
-            user = %user.username,
-            server_id = %req.server_id,
-            "join failed: server not found"
-        );
-        AppError::NotFound
-    })?;
+    let server_id =
+        sqlx::query_scalar::<_, Uuid>("SELECT id FROM servers WHERE id = $1 AND active = TRUE")
+            .bind(req.server_id)
+            .fetch_optional(&state.pool)
+            .await?
+            .ok_or_else(|| {
+                tracing::warn!(
+                    user = %user.username,
+                    server_id = %req.server_id,
+                    "join failed: server not found"
+                );
+                AppError::NotFound
+            })?;
 
     let hwid_id = if let Some(ref hwid_b64) = req.hwid {
         let hwid_bytes =
@@ -284,9 +282,7 @@ pub struct ServerListEntry {
     status: super::ServerStatus,
 }
 
-pub async fn list_servers(
-    State(state): State<AppState>,
-) -> AppResult<Json<Vec<ServerListEntry>>> {
+pub async fn list_servers(State(state): State<AppState>) -> AppResult<Json<Vec<ServerListEntry>>> {
     let servers = queries::get_active_servers(&state.pool).await?;
 
     let listing: Vec<ServerListEntry> = servers

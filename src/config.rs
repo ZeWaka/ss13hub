@@ -258,7 +258,10 @@ impl Config {
             env_override(&mut email.api_key, "SS13HUB_EMAIL__API_KEY");
         }
         if let Some(ref mut discord) = config.oauth.discord {
-            env_override(&mut discord.client_secret, "SS13HUB_OAUTH__DISCORD__CLIENT_SECRET");
+            env_override(
+                &mut discord.client_secret,
+                "SS13HUB_OAUTH__DISCORD__CLIENT_SECRET",
+            );
         }
         if let Some(ref mut bab) = config.oauth.bab {
             env_override(&mut bab.client_secret, "SS13HUB_OAUTH__BAB__CLIENT_SECRET");

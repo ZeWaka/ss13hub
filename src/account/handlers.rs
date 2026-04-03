@@ -1,5 +1,5 @@
-use axum::extract::{Path, State};
 use axum::Json;
+use axum::extract::{Path, State};
 use serde::Deserialize;
 
 use crate::audit;
@@ -56,22 +56,17 @@ pub async fn change_email(
     .execute(&state.pool)
     .await?;
 
-    let email_sender = state.email_sender.clone();
-    let new_email = req.new_email.clone();
-    let public_url = state.config.server.public_url.clone();
-    tokio::spawn(async move {
-        let confirm_url = format!("{public_url}/confirm-email?token={token}");
-        let body = format!(
-            "Please confirm your new email by clicking the link below:<br>\
-             <a href=\"{confirm_url}\">{confirm_url}</a>"
-        );
-        if let Err(e) = email_sender
-            .send_email(&new_email, "SS13Hub Email Change Confirmation", &body)
-            .await
-        {
-            tracing::error!(error = %e, "failed to send email change confirmation");
-        }
-    });
+    let public_url = &state.config.server.public_url;
+    let confirm_url = format!("{public_url}/confirm-email?token={token}");
+    let body = format!(
+        "Please confirm your new email by clicking the link below:<br>\
+         <a href=\"{confirm_url}\">{confirm_url}</a>"
+    );
+    state.email_queue.send(
+        req.new_email.clone(),
+        "SS13Hub Email Change Confirmation".into(),
+        body,
+    );
 
     audit::log_action(
         &state.pool,
@@ -104,12 +99,10 @@ pub async fn change_password(
         )));
     }
 
-    let hash = sqlx::query_scalar::<_, String>(
-        "SELECT password_hash FROM users WHERE id = $1",
-    )
-    .bind(user.user_id)
-    .fetch_one(&state.pool)
-    .await?;
+    let hash = sqlx::query_scalar::<_, String>("SELECT password_hash FROM users WHERE id = $1")
+        .bind(user.user_id)
+        .fetch_one(&state.pool)
+        .await?;
 
     if !password::verify_password(&req.current_password, &hash) {
         return Err(AppError::Unauthorized);

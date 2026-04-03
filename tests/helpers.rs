@@ -1,6 +1,6 @@
+use axum::Router;
 use axum::body::Body;
 use axum::http::{self, Request, StatusCode};
-use axum::Router;
 use http_body_util::BodyExt;
 use serde_json::Value;
 use sqlx::PgPool;
@@ -140,12 +140,7 @@ pub async fn delete_auth(app: &Router, uri: &str, token: &str) -> (StatusCode, V
 }
 
 /// Register a user and return the user_id.
-pub async fn register_user(
-    app: &Router,
-    username: &str,
-    email: &str,
-    password: &str,
-) -> String {
+pub async fn register_user(app: &Router, username: &str, email: &str, password: &str) -> String {
     let (status, body) = post_json(
         app,
         "/api/auth/register",

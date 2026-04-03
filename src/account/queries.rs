@@ -77,13 +77,11 @@ pub async fn unlink_external_account(
     user_id: Uuid,
     provider: &str,
 ) -> AppResult<bool> {
-    let result = sqlx::query(
-        "DELETE FROM external_accounts WHERE user_id = $1 AND provider = $2",
-    )
-    .bind(user_id)
-    .bind(provider)
-    .execute(pool)
-    .await?;
+    let result = sqlx::query("DELETE FROM external_accounts WHERE user_id = $1 AND provider = $2")
+        .bind(user_id)
+        .bind(provider)
+        .execute(pool)
+        .await?;
     Ok(result.rows_affected() > 0)
 }
 

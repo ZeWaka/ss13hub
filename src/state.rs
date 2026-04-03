@@ -1,5 +1,5 @@
 use crate::config::Config;
-use crate::email::EmailSender;
+use crate::email::{EmailQueue, EmailSender};
 use crate::server::ServerStatus;
 use sqlx::PgPool;
 use std::collections::HashMap;
@@ -13,4 +13,5 @@ pub struct AppState {
     pub config: Arc<Config>,
     pub server_status_cache: Arc<RwLock<HashMap<Uuid, ServerStatus>>>,
     pub email_sender: Arc<dyn EmailSender>,
+    pub email_queue: EmailQueue,
 }

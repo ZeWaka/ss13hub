@@ -1,19 +1,72 @@
+use std::future::Future;
+use std::pin::Pin;
 use std::time::Duration;
+
+use tokio::task::JoinSet;
 
 use crate::audit;
 use crate::auth::session;
 use crate::server::{queries as server_queries, topic};
 use crate::state::AppState;
 
-/// Spawn all background tasks.
+type TaskFactory = Box<dyn Fn(AppState) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send>;
+
+/// Spawn all background tasks under a supervisor that restarts them on panic.
 pub fn spawn_all(state: &AppState) {
-    tokio::spawn(session_cleanup_loop(state.clone()));
-    tokio::spawn(ip_purge_loop(state.clone()));
-    tokio::spawn(stale_server_loop(state.clone()));
-    tokio::spawn(topic::topic_poll_loop(state.clone()));
+    let mut tasks: Vec<(&str, TaskFactory)> = vec![
+        (
+            "session_cleanup",
+            Box::new(|s| Box::pin(session_cleanup_loop(s))),
+        ),
+        ("ip_purge", Box::new(|s| Box::pin(ip_purge_loop(s)))),
+        ("stale_server", Box::new(|s| Box::pin(stale_server_loop(s)))),
+        (
+            "topic_poll",
+            Box::new(|s| Box::pin(topic::topic_poll_loop(s))),
+        ),
+    ];
 
     if state.config.scraper.is_some() {
-        tokio::spawn(scraper_sync_loop(state.clone()));
+        tasks.push(("scraper_sync", Box::new(|s| Box::pin(scraper_sync_loop(s)))));
+    }
+
+    tokio::spawn(supervise(state.clone(), tasks));
+}
+
+async fn supervise(state: AppState, tasks: Vec<(&str, TaskFactory)>) {
+    let mut set = JoinSet::new();
+    let names: Vec<String> = tasks.iter().map(|(n, _)| n.to_string()).collect();
+    let factories: Vec<TaskFactory> = tasks.into_iter().map(|(_, f)| f).collect();
+
+    // Initial spawn — AbortHandle lets us identify which task finished.
+    let mut handles: Vec<tokio::task::AbortHandle> = factories
+        .iter()
+        .map(|f| set.spawn(f(state.clone())))
+        .collect();
+
+    loop {
+        let Some(result) = set.join_next_with_id().await else {
+            break; // all tasks gone (shouldn't happen)
+        };
+
+        let (finished_id, name, is_panic) = match result {
+            Ok((id, _)) => (id, None, false),
+            Err(e) => (e.id(), Some(e.to_string()), true),
+        };
+
+        let idx = handles
+            .iter()
+            .position(|h| h.id() == finished_id)
+            .expect("unknown task id");
+
+        if is_panic {
+            tracing::error!(task = %names[idx], error = %name.unwrap(), "background task panicked — restarting");
+        } else {
+            tracing::warn!(task = %names[idx], "background task exited cleanly — restarting");
+        }
+
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        handles[idx] = set.spawn(factories[idx](state.clone()));
     }
 }
 

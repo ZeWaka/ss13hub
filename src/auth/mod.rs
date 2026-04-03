@@ -5,8 +5,8 @@ pub mod password;
 pub mod session;
 pub mod totp;
 
-use axum::routing::{get, post};
 use axum::Router;
+use axum::routing::{get, post};
 
 use crate::state::AppState;
 

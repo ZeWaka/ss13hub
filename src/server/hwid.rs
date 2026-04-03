@@ -6,11 +6,7 @@ use crate::error::AppResult;
 
 /// Look up or create an HWID record, and link it to the user.
 /// Returns the hwid row ID.
-pub async fn get_or_add_hwid(
-    pool: &PgPool,
-    user_id: Uuid,
-    client_data: &[u8],
-) -> AppResult<i64> {
+pub async fn get_or_add_hwid(pool: &PgPool, user_id: Uuid, client_data: &[u8]) -> AppResult<i64> {
     let hwid_id = sqlx::query_scalar::<_, i64>(
         r#"
         INSERT INTO hwids (client_data, value)
@@ -46,7 +42,10 @@ fn generate_hwid_value() -> [u8; 32] {
 }
 
 /// Get all user IDs that share any HWID with the given user.
-pub async fn get_shared_hwid_users(pool: &PgPool, user_id: Uuid) -> AppResult<Vec<HwidAssociation>> {
+pub async fn get_shared_hwid_users(
+    pool: &PgPool,
+    user_id: Uuid,
+) -> AppResult<Vec<HwidAssociation>> {
     let rows = sqlx::query_as::<_, HwidAssociation>(
         r#"
         SELECT DISTINCT hu2.user_id, u.username, hu2.first_seen

@@ -1,6 +1,6 @@
+use argon2::Argon2;
 use argon2::password_hash::rand_core::OsRng;
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
-use argon2::Argon2;
 
 /// Hash a password using Argon2id.
 pub fn hash_password(password: &str) -> anyhow::Result<String> {

@@ -207,12 +207,11 @@ async fn reset_password_flow(pool: PgPool) {
     .await;
 
     // Grab the token from DB directly (since we use LogEmailSender)
-    let token: String = sqlx::query_scalar(
-        "SELECT token FROM password_reset_tokens ORDER BY id DESC LIMIT 1",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let token: String =
+        sqlx::query_scalar("SELECT token FROM password_reset_tokens ORDER BY id DESC LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
 
     let (status, _) = post_json(
         &app,
@@ -244,35 +243,23 @@ async fn email_confirmation_flow(pool: PgPool) {
     let app = test_app(pool.clone());
     register_user(&app, "alice", "alice@test.com", "password123").await;
 
-    let token: String = sqlx::query_scalar(
-        "SELECT token FROM email_confirmation_tokens ORDER BY id DESC LIMIT 1",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let token: String =
+        sqlx::query_scalar("SELECT token FROM email_confirmation_tokens ORDER BY id DESC LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
 
-    let (status, _) = post_json(
-        &app,
-        "/api/auth/confirm-email",
-        json!({"token": token}),
-    )
-    .await;
+    let (status, _) = post_json(&app, "/api/auth/confirm-email", json!({"token": token})).await;
     assert_eq!(status, StatusCode::OK);
 
-    let (status, _) = post_json(
-        &app,
-        "/api/auth/confirm-email",
-        json!({"token": token}),
-    )
-    .await;
+    let (status, _) = post_json(&app, "/api/auth/confirm-email", json!({"token": token})).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
 #[sqlx::test(migrations = "./migrations")]
 async fn password_change_invalidates_old_sessions(pool: PgPool) {
     let app = test_app(pool);
-    let (_uid, token) =
-        register_and_login(&app, "alice", "alice@test.com", "password123").await;
+    let (_uid, token) = register_and_login(&app, "alice", "alice@test.com", "password123").await;
 
     let (status, _) = post_json_auth(
         &app,

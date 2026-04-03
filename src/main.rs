@@ -15,8 +15,7 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
 
-    let config_path =
-        std::env::var("SS13HUB_CONFIG").unwrap_or_else(|_| "config.toml".into());
+    let config_path = std::env::var("SS13HUB_CONFIG").unwrap_or_else(|_| "config.toml".into());
     let config = config::Config::load(&config_path)?;
     tracing::info!(
         host = %config.server.host,
@@ -39,8 +38,7 @@ async fn main() -> anyhow::Result<()> {
 
     let app = ss13hub::build_router(state);
 
-    let addr: SocketAddr =
-        format!("{}:{}", config.server.host, config.server.port).parse()?;
+    let addr: SocketAddr = format!("{}:{}", config.server.host, config.server.port).parse()?;
     tracing::info!(%addr, "starting server");
 
     let listener = tokio::net::TcpListener::bind(addr).await?;

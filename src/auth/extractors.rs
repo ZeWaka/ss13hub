@@ -56,11 +56,7 @@ use axum::extract::FromRef;
 
 /// Middleware guard that requires the user to have a specific role.
 /// Use as a handler wrapper, not an extractor.
-pub async fn require_role(
-    pool: &PgPool,
-    user_id: Uuid,
-    role_name: &str,
-) -> Result<(), AppError> {
+pub async fn require_role(pool: &PgPool, user_id: Uuid, role_name: &str) -> Result<(), AppError> {
     let has_role = sqlx::query_scalar::<_, bool>(
         r#"
         SELECT EXISTS(

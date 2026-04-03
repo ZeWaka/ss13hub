@@ -37,10 +37,12 @@ pub fn build_router(state: AppState) -> Router {
 /// Useful for integration tests.
 pub fn build_state(pool: sqlx::PgPool, config: config::Config) -> AppState {
     let email_sender = email::create_email_sender(&config.email);
+    let email_queue = email::spawn_email_worker(email_sender.clone());
     AppState {
         pool,
         config: Arc::new(config),
         server_status_cache: Arc::new(RwLock::new(HashMap::new())),
         email_sender,
+        email_queue,
     }
 }
