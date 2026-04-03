@@ -1,0 +1,296 @@
+@use "tgui-core/styles/main";
+@use "tgui-core/styles/base";
+
+// Override tgui-core variables to match the SS13 Launcher's TGUI theme
+:root {
+  // Primary — the launcher's blue-grey
+  --color-primary: #466086;
+  --color-base: #282828;
+  --color-base-start: #2e2e2e;
+  --color-base-end: #222222;
+  --color-section: rgba(0, 0, 0, 0.33);
+  --color-text: rgba(255, 255, 255, 0.9);
+  --color-text-translucent: rgba(255, 255, 255, 0.5);
+  --color-border: rgba(255, 255, 255, 0.1);
+
+  // Button overrides
+  --button-background-default: #466086;
+  --button-color-transparent: rgba(255, 255, 255, 0.5);
+
+  // Input overrides
+  --input-background: rgba(0, 0, 0, 0.2);
+  --input-border-color: rgba(255, 255, 255, 0.1);
+  --input-border-color-focus: #466086;
+
+  // Tab overrides
+  --tab-color-selected: #466086;
+
+  // Section
+  --section-separator-color: #466086;
+
+  // Scrollbar
+  --color-scrollbar-base: #1a1a1a;
+  --color-scrollbar-thumb: #4a4a4a;
+
+  // Font
+  --font-family: Verdana, Geneva, sans-serif;
+
+  // Progress bar
+  --progress-bar-background: hsla(0, 0%, 0%, 0.5);
+  --progress-bar-fill: #466086;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  background: #0d0d0d;
+}
+
+#root {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+// Centered TGUI-style window
+.Window {
+  width: 80em;
+  max-width: 95vw;
+  height: 50em;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 4px;
+  overflow: hidden;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+  background: #282828;
+}
+
+.Window__titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  height: 41px;
+  background-color: #363636;
+  border-bottom: 1px solid #171717;
+  box-shadow: 0 2px 2px rgba(0, 0, 0, 0.1);
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.Window__titlebar__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: normal;
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.75);
+  text-decoration: none;
+
+  &:hover {
+	text-decoration: underline;
+    color: rgba(255, 255, 255, 0.9);
+  }
+}
+
+.Window__titlebar__icon {
+  width: 20px;
+  height: 20px;
+}
+
+.Window__titlebar__status {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.Window__content {
+  flex: 1;
+  overflow: auto;
+  padding: 0.5em;
+  background: #282828;
+}
+
+.Window__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background-color: rgba(0, 0, 0, 0.33);
+  flex-shrink: 0;
+}
+
+.Window__footer__user {
+  display: flex;
+  align-items: center;
+  gap: 0.75em;
+}
+
+.Window__footer__avatar {
+  width: 2.5em;
+  height: 2.5em;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.075);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.5);
+  font-weight: bold;
+  font-size: 1rem;
+}
+
+.Window__footer__info {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.3;
+}
+
+.Window__footer__username {
+  color: rgba(255, 255, 255, 0.9);
+  font-weight: bold;
+  font-size: 13px;
+}
+
+.Window__footer__email {
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 11px;
+}
+
+// Server list
+.ServerList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ServerItem {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: 2px;
+  transition: background 0.15s ease;
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  &--offline {
+    opacity: 0.6;
+  }
+}
+
+.ServerItem__info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
+.ServerItem__name {
+  font-size: 14px;
+  font-weight: bold;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.ServerItem__details {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ServerItem__detail-line {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.ServerItem__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.ServerItem__status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  margin-left: 12px;
+}
+
+.ServerItem__players {
+  font-size: 14px;
+  color: #466086;
+  min-width: 50px;
+  text-align: right;
+}
+
+// Tag badge
+.Tag {
+  display: inline-block;
+  padding: 2px 6px;
+  font-size: 11px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.075);
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.Tag--primary {
+  background: color-mix(in srgb, #466086 30%, transparent);
+  color: #466086;
+}
+
+// Native password input styled like tgui-core Input
+.PasswordInput {
+  font-size: 1em;
+  background-color: var(--input-background);
+  border-radius: var(--input-border-radius);
+  border: var(--border-thickness-tiny) solid var(--input-border-color);
+  color: var(--input-color);
+  font-family: var(--input-font-family);
+  padding: var(--space-xxs) var(--space-sm);
+  width: 100%;
+  outline: none;
+
+  &:focus-within {
+    border-color: var(--input-border-color-focus);
+  }
+
+  &::placeholder {
+    font-style: italic;
+    color: var(--input-color-placeholder);
+  }
+}
+
+// Pagination buttons row
+.Pagination {
+  display: flex;
+  gap: 0.5em;
+  margin-top: 0.5em;
+}
+
+// Webkit scrollbar overrides to match launcher
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: #1a1a1a;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #4a4a4a;
+  border: 2px solid #1a1a1a;
+  border-radius: 5px;
+
+  &:hover {
+    background: #5a5a5a;
+  }
+}

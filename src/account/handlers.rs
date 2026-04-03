@@ -24,68 +24,6 @@ pub async fn get_profile(
 }
 
 #[derive(Deserialize)]
-pub struct ChangeUsernameRequest {
-    pub new_username: String,
-}
-
-pub async fn change_username(
-    State(state): State<AppState>,
-    user: SessionUser,
-    Json(req): Json<ChangeUsernameRequest>,
-) -> AppResult<()> {
-    let config = &state.config.auth;
-    if req.new_username.len() < config.min_username_length
-        || req.new_username.len() > config.max_username_length
-    {
-        return Err(AppError::BadRequest(format!(
-            "username must be between {} and {} characters",
-            config.min_username_length, config.max_username_length
-        )));
-    }
-    if !req
-        .new_username
-        .chars()
-        .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
-    {
-        return Err(AppError::BadRequest(
-            "username may only contain alphanumeric characters, underscores, and hyphens".into(),
-        ));
-    }
-
-    sqlx::query(
-        "INSERT INTO username_history (user_id, past_name) VALUES ($1, $2)",
-    )
-    .bind(user.user_id)
-    .bind(&user.username)
-    .execute(&state.pool)
-    .await?;
-
-    sqlx::query("UPDATE users SET username = $1, last_username_change = NOW() WHERE id = $2")
-        .bind(&req.new_username)
-        .bind(user.user_id)
-        .execute(&state.pool)
-        .await
-        .map_err(|e| match e {
-            sqlx::Error::Database(ref db_err) if db_err.is_unique_violation() => {
-                AppError::Conflict("username already taken".into())
-            }
-            other => AppError::Sqlx(other),
-        })?;
-
-    audit::log_action(
-        &state.pool,
-        Some(user.user_id),
-        Some(user.user_id),
-        audit::AuditAction::UsernameChanged,
-        serde_json::json!({ "old": user.username, "new": req.new_username }),
-        None,
-    )
-    .await?;
-
-    Ok(())
-}
-
-#[derive(Deserialize)]
 pub struct ChangeEmailRequest {
     pub new_email: String,
 }

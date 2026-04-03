@@ -6,6 +6,7 @@ pub mod config;
 pub mod email;
 pub mod error;
 pub mod server;
+pub mod spa;
 pub mod state;
 pub mod tasks;
 
@@ -26,6 +27,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(account::router())
         .merge(server::router())
         .merge(admin::router())
+        .fallback(spa::serve_spa)
         .layer(TraceLayer::new_for_http())
         .layer(CorsLayer::permissive())
         .with_state(state)

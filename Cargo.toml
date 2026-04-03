@@ -62,6 +62,14 @@ async-trait = "0.1"
 urlencoding = "2"
 serde_urlencoded = "0.7.1"
 
+# SPA serving (optional, for production builds)
+rust-embed = { version = "8", optional = true }
+mime_guess = "2"
+
+[features]
+default = []
+embed-frontend = ["rust-embed"]
+
 [dev-dependencies]
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }

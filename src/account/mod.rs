@@ -9,7 +9,6 @@ use crate::state::AppState;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/account", get(handlers::get_profile))
-        .route("/api/account/change-username", post(handlers::change_username))
         .route("/api/account/change-email", post(handlers::change_email))
         .route("/api/account/change-password", post(handlers::change_password))
         .route("/api/account/enable-2fa", post(handlers::enable_2fa))

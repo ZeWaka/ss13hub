@@ -224,6 +224,43 @@ pub async fn refresh(
     }))
 }
 
+// -- Auth Me (for SPA) --
+
+#[derive(Serialize)]
+pub struct AuthMeResponse {
+    pub user_id: Uuid,
+    pub username: String,
+    pub email: String,
+    pub email_confirmed: bool,
+    pub two_factor_enabled: bool,
+    pub roles: Vec<String>,
+}
+
+pub async fn auth_me(
+    State(state): State<AppState>,
+    user: SessionUser,
+) -> AppResult<Json<AuthMeResponse>> {
+    let roles = sqlx::query_scalar::<_, String>(
+        r#"
+        SELECT r.name FROM user_roles ur
+        JOIN roles r ON r.id = ur.role_id
+        WHERE ur.user_id = $1
+        "#,
+    )
+    .bind(user.user_id)
+    .fetch_all(&state.pool)
+    .await?;
+
+    Ok(Json(AuthMeResponse {
+        user_id: user.user_id,
+        username: user.username,
+        email: user.email,
+        email_confirmed: user.email_confirmed,
+        two_factor_enabled: user.two_factor_enabled,
+        roles,
+    }))
+}
+
 #[derive(Deserialize)]
 pub struct ConfirmEmailRequest {
     pub token: String,

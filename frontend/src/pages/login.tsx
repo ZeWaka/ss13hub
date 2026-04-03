@@ -1,0 +1,120 @@
+import { useState } from "react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { Section, Stack, Box, Button, Input, NoticeBox } from "tgui-core/components";
+import { login, logout } from "../api/auth";
+import { ApiError, formatError } from "../api/client";
+import { useAuth } from "../hooks/useAuth";
+
+export function LoginPage() {
+  const navigate = useNavigate();
+  const { user, invalidate } = useAuth();
+  const [usernameOrEmail, setUsernameOrEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [totpCode, setTotpCode] = useState("");
+  const [needs2FA, setNeeds2FA] = useState(false);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  if (user) {
+    return (
+      <Box width="25em" style={{ margin: "2em auto" }}>
+        <Section title="Logged In">
+          <Stack vertical>
+            <Stack.Item>
+              Logged in as <Box as="span" bold color="label">{user.username}</Box>
+            </Stack.Item>
+            <Stack.Item>
+              <Button
+                fluid
+                onClick={async () => {
+                  await logout();
+                  invalidate();
+                }}
+              >
+                Logout
+              </Button>
+            </Stack.Item>
+          </Stack>
+        </Section>
+      </Box>
+    );
+  }
+
+  const handleSubmit = async () => {
+    setError("");
+    setLoading(true);
+    try {
+      await login(usernameOrEmail, password, needs2FA ? totpCode : undefined);
+      invalidate();
+      navigate({ to: "/account" });
+    } catch (err: unknown) {
+      if (err instanceof ApiError && err.body.requires_2fa) {
+        setNeeds2FA(true);
+      } else {
+        setError(formatError(err));
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Box width="25em" style={{ margin: "2em auto" }}>
+      <Section title="Login">
+        <Stack vertical>
+          <Stack.Item>
+            <Input
+              fluid
+              placeholder="Username or email"
+              value={usernameOrEmail}
+              onChange={(val) => setUsernameOrEmail(val)}
+              onEnter={handleSubmit}
+              autoFocus
+            />
+          </Stack.Item>
+          <Stack.Item>
+            <input
+              type="password"
+              className="PasswordInput"
+              placeholder="Password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && handleSubmit()}
+            />
+          </Stack.Item>
+          {needs2FA && (
+            <Stack.Item>
+              <Input
+                fluid
+                placeholder="2FA code"
+                value={totpCode}
+                onChange={(val) => setTotpCode(val)}
+                maxLength={6}
+                onEnter={handleSubmit}
+                autoFocus
+              />
+            </Stack.Item>
+          )}
+          {error && (
+            <Stack.Item>
+              <NoticeBox danger>{error}</NoticeBox>
+            </Stack.Item>
+          )}
+          <Stack.Item>
+            <Button fluid disabled={loading} onClick={handleSubmit}>
+              {loading ? "Logging in..." : "Login"}
+            </Button>
+          </Stack.Item>
+          <Stack.Item>
+            <Box color="label">
+              Don't have an account?{" "}
+              <Link to="/register" style={{ color: "var(--color-hyperlink)" }}>
+                Register
+              </Link>
+            </Box>
+          </Stack.Item>
+        </Stack>
+      </Section>
+    </Box>
+  );
+}
