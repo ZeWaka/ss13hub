@@ -33,7 +33,11 @@ pub struct ServerStatus {
     pub connection_address: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_links"
+    )]
     pub links: Option<Vec<ServerLink>>,
 }
 
@@ -133,6 +137,18 @@ where
     let value = serde_json::Value::deserialize(deserializer)?;
     match serde_json::from_value::<RoundInfo>(value) {
         Ok(info) => Ok(Some(info)),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Deserialize links, falling back to None if the value is not a valid array of links.
+fn deserialize_links<'de, D>(deserializer: D) -> Result<Option<Vec<ServerLink>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    match serde_json::from_value::<Vec<ServerLink>>(value) {
+        Ok(links) => Ok(Some(links)),
         Err(_) => Ok(None),
     }
 }

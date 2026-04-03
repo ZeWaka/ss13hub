@@ -1,25 +1,35 @@
 import { apiFetch } from "./client";
 
-export interface TopicStatus {
-  round_id?: number;
-  mode?: string;
+export interface RoundInfo {
+  id?: string;
+  gamemode?: string;
   map_name?: string;
-  round_duration?: number;
-  players?: number;
-  popcap?: number;
+  duration?: number;
   security_level?: string;
-  version?: string;
-  tags?: string[];
+}
+
+export interface ServerLink {
+  link: string;
+  type: "discord" | "wiki" | "web" | "github" | "forum" | "signal";
+}
+
+export interface ServerStatus {
+  pop: number;
+  display_name: string;
+  language: string;
+  pop_cap?: number;
+  server_tags?: string[];
+  client_version?: string;
+  round?: RoundInfo;
+  connection_address?: string;
+  description?: string;
+  links?: ServerLink[];
 }
 
 export interface Server {
-  name: string;
   address: string;
-  online: boolean;
-  status: string;
-  players: number;
-  topic_status?: TopicStatus;
   auth_methods?: string[];
+  status?: ServerStatus;
 }
 
 export async function getServers(): Promise<Server[]> {

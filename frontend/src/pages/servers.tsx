@@ -20,66 +20,61 @@ const SECURITY_COLORS: Record<string, string> = {
 };
 
 function ServerItem({ server }: { server: Server }) {
-  const ts = server.topic_status;
-  const isOnline = server.online;
+  const status = server.status;
+  const round = status?.round;
+  const name = status?.display_name ?? server.address;
+  const players = status?.pop ?? 0;
 
   const modeMapParts: string[] = [];
-  if (ts?.mode) modeMapParts.push(ts.mode);
-  if (ts?.map_name) modeMapParts.push(ts.map_name);
+  if (round?.gamemode) modeMapParts.push(round.gamemode);
+  if (round?.map_name) modeMapParts.push(round.map_name);
 
   const roundParts: string[] = [];
-  if (ts?.round_id != null) roundParts.push(`#${ts.round_id}`);
-  if (ts?.round_duration != null) roundParts.push(formatDuration(ts.round_duration));
+  if (round?.id != null) roundParts.push(`#${round.id}`);
+  if (round?.duration != null) roundParts.push(formatDuration(round.duration));
 
   return (
-    <div className={`ServerItem ${!isOnline ? "ServerItem--offline" : ""}`}>
+    <div className="ServerItem">
       <div className="ServerItem__info">
-        <div className="ServerItem__name">{server.name}</div>
-        {ts && isOnline ? (
+        <div className="ServerItem__name">{name}</div>
+        {status ? (
           <div className="ServerItem__details">
             {modeMapParts.length > 0 && (
               <div className="ServerItem__detail-line">
                 {modeMapParts.join(" \u00b7 ")}
               </div>
             )}
-            {(roundParts.length > 0 || ts.security_level) && (
+            {(roundParts.length > 0 || round?.security_level) && (
               <div className="ServerItem__detail-line">
                 {roundParts.join(" \u00b7 ")}
-                {ts.security_level && ts.security_level !== "no_warning" && (
+                {round?.security_level && round.security_level !== "no_warning" && (
                   <>
                     {roundParts.length > 0 && " \u00b7 "}
-                    <span style={{ color: SECURITY_COLORS[ts.security_level] ?? "inherit" }}>
-                      {ts.security_level.charAt(0).toUpperCase() + ts.security_level.slice(1)}
+                    <span style={{ color: SECURITY_COLORS[round.security_level] ?? "inherit" }}>
+                      {round.security_level.charAt(0).toUpperCase() + round.security_level.slice(1)}
                     </span>
                   </>
                 )}
               </div>
             )}
-            {ts.tags && ts.tags.length > 0 && (
+            {status.server_tags && status.server_tags.length > 0 && (
               <div className="ServerItem__tags">
-                {ts.tags.map((tag) => (
+                {status.server_tags.map((tag) => (
                   <span key={tag} className="Tag">{tag}</span>
                 ))}
               </div>
             )}
-          </div>
-        ) : !isOnline ? (
-          <div className="ServerItem__details">
-            <div className="ServerItem__detail-line" style={{ opacity: 0.5 }}>Offline</div>
+            {status.description && (
+              <div className="ServerItem__description">{status.description}</div>
+            )}
           </div>
         ) : null}
       </div>
       <div className="ServerItem__status">
         <div className="ServerItem__players">
           <FontAwesomeIcon icon={faUsers} />
-          {isOnline ? (
-            <>
-              {server.players}
-              {ts?.popcap != null && `/${ts.popcap}`}
-            </>
-          ) : (
-            "--"
-          )}
+          {players}
+          {status?.pop_cap != null && `/${status.pop_cap}`}
         </div>
       </div>
     </div>
@@ -93,8 +88,7 @@ export function ServersPage() {
     refetchInterval: 20_000,
   });
 
-  const onlineCount = servers?.filter((s) => s.online).length ?? 0;
-  const totalPlayers = servers?.reduce((sum, s) => sum + s.players, 0) ?? 0;
+  const totalPlayers = servers?.reduce((sum, s) => sum + (s.status?.pop ?? 0), 0) ?? 0;
 
   return (
     <Stack vertical fill>
@@ -102,7 +96,7 @@ export function ServersPage() {
         <Stack.Item>
           <Box p={0.5}>
             <span style={{ fontWeight: "bold" }}>Servers</span>{" "}
-            <span style={{ fontWeight: "bold" }}>{onlineCount}</span>
+            <span style={{ fontWeight: "bold" }}>{servers.length}</span>
             <span style={{ margin: "0 0.75em" }} />
             <span style={{ fontWeight: "bold" }}>Players</span>{" "}
             <span style={{ fontWeight: "bold" }}>{totalPlayers}</span>

@@ -208,8 +208,7 @@ pub async fn authenticate(
 
 #[derive(Deserialize)]
 pub struct JoinRequest {
-    pub server_ip: String,
-    pub server_port: i32,
+    pub server_id: Uuid,
     #[serde(default)]
     pub hwid: Option<String>,
 }
@@ -226,29 +225,20 @@ pub async fn join(
 ) -> AppResult<Json<JoinResponse>> {
     tracing::info!(
         user = %user.username,
-        server = %req.server_ip,
-        port = req.server_port,
+        server_id = %req.server_id,
         "join request"
     );
 
-    let server_ip: std::net::IpAddr = req
-        .server_ip
-        .parse()
-        .map_err(|_| AppError::BadRequest("invalid server_ip".into()))?;
-
-    let net = ipnetwork::IpNetwork::from(server_ip);
     let server_id = sqlx::query_scalar::<_, Uuid>(
-        "SELECT id FROM servers WHERE address = $1 AND port = $2 AND active = TRUE",
+        "SELECT id FROM servers WHERE id = $1 AND active = TRUE",
     )
-    .bind(net)
-    .bind(req.server_port)
+    .bind(req.server_id)
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(|| {
         tracing::warn!(
             user = %user.username,
-            server = %req.server_ip,
-            port = req.server_port,
+            server_id = %req.server_id,
             "join failed: server not found"
         );
         AppError::NotFound
@@ -288,10 +278,10 @@ pub async fn join(
 
 #[derive(Serialize)]
 pub struct ServerListEntry {
+    id: Uuid,
     address: String,
     auth_methods: Vec<&'static str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    status: Option<super::ServerStatus>,
+    status: super::ServerStatus,
 }
 
 pub async fn list_servers(
@@ -301,11 +291,11 @@ pub async fn list_servers(
 
     let listing: Vec<ServerListEntry> = servers
         .into_iter()
-        .map(|server| {
-            let status: Option<super::ServerStatus> = server
+        .filter_map(|server| {
+            let status: super::ServerStatus = server
                 .status
                 .as_ref()
-                .and_then(|v| serde_json::from_value(v.clone()).ok());
+                .and_then(|v| serde_json::from_value(v.clone()).ok())?;
 
             let auth_methods: Vec<&str> = match server.source.as_str() {
                 "ss13lib" => vec!["hub", "byond"],
@@ -313,15 +303,16 @@ pub async fn list_servers(
             };
 
             let address = status
-                .as_ref()
-                .and_then(|s| s.connection_address.clone())
+                .connection_address
+                .clone()
                 .unwrap_or_else(|| format!("{}:{}", server.address.ip(), server.port));
 
-            ServerListEntry {
+            Some(ServerListEntry {
+                id: server.id,
                 address,
                 auth_methods,
                 status,
-            }
+            })
         })
         .collect();
 
