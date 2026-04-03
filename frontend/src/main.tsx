@@ -12,7 +12,7 @@ import {
   useMatches,
   useNavigate,
 } from "@tanstack/react-router";
-import { Tabs, Section, Stack, Box, Button } from "tgui-core/components";
+import { Tabs, Button } from "tgui-core/components";
 import "./index.scss";
 import { useAuth } from "./hooks/useAuth";
 import { isLoggedIn, logout } from "./api/auth";
@@ -180,7 +180,7 @@ const adminUsersRoute = createRoute({
 const adminUserDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/admin/users/$userId",
-  component: ({ useParams }: any) => {
+  component: ({}: any) => {
     const { userId } = adminUserDetailRoute.useParams();
     return <AdminUserDetailPage userId={userId} />;
   },
