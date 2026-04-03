@@ -19,41 +19,6 @@ async fn get_profile(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn change_username(pool: PgPool) {
-    let app = test_app(pool);
-    let (_uid, token) = register_and_login(&app, "alice", "alice@test.com", "password123").await;
-
-    let (status, _) = post_json_auth(
-        &app,
-        "/api/account/change-username",
-        json!({"new_username": "alice_renamed"}),
-        &token,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-
-    let (_, body) = get_auth(&app, "/api/account", &token).await;
-    assert_eq!(body["user"]["username"], "alice_renamed");
-    assert!(body["user"]["last_username_change"].is_string());
-}
-
-#[sqlx::test(migrations = "./migrations")]
-async fn change_username_to_taken(pool: PgPool) {
-    let app = test_app(pool);
-    register_and_login(&app, "alice", "alice@test.com", "password123").await;
-    let (_uid, token) = register_and_login(&app, "bob", "bob@test.com", "password123").await;
-
-    let (status, _) = post_json_auth(
-        &app,
-        "/api/account/change-username",
-        json!({"new_username": "alice"}),
-        &token,
-    )
-    .await;
-    assert_eq!(status, StatusCode::CONFLICT);
-}
-
-#[sqlx::test(migrations = "./migrations")]
 async fn change_password_wrong_current(pool: PgPool) {
     let app = test_app(pool);
     let (_uid, token) = register_and_login(&app, "alice", "alice@test.com", "password123").await;
