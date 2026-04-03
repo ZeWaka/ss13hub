@@ -19,25 +19,82 @@
       "description": "The language of the server as an ISO 639-1 code (e.g. \"en\", \"ru\", \"es\").",
       "pattern": "^[a-z]{2}$"
     },
+    "description": {
+      "type": "string",
+      "description": "A secondary description visible to users on the launcher.",
+      "maxLength": 1024
+    },
     "pop_cap": {
       "type": "integer",
       "description": "The maximum number of players allowed on the server."
     },
     "network_identifier": {
       "type": "string",
-      "description": "An identifier for the network of servers this server belongs to."
+      "description": "An identifier for the network of servers this server belongs to.",
+      "maxLength": 64
     },
     "server_tags": {
       "type": "array",
       "items": {
-        "type": "string"
+        "type": "string",
+        "enum": ["total conversion", "18+", "nsfw", "vanilla", "roleplay", "combat", "grimdark", "persistent", "experimental", "casual", "teams"]
       },
+      "maxItems": 10,
       "description": "Tags describing the server, from a predefined list."
     },
-    "client_version": {
+    "connection_address": {
       "type": "string",
-      "description": "The required BYOND client version in \"major.minor\" format.",
-      "pattern": "^\\d+\\.\\d+$"
+      "description": "An alternative address for users to connect to, if different from the server's IP.",
+      "maxLength": 128
+    },
+    "links": {
+      "type": "array",
+      "description": "Links visible to users on the launcher.",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "required": ["type", "link"],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["discord", "wiki", "web", "github", "forum", "signal"]
+          },
+          "link": {
+            "type": "string",
+            "maxLength": 256
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "engine": {
+      "type": "object",
+      "description": "Version constraints for the BYOND engine clients must use to connect. All fields are optional.",
+      "properties": {
+        "min_version": {
+          "type": "string",
+          "description": "The minimum BYOND version.build clients must have.",
+          "pattern": "^\\d+\\.\\d+$",
+          "maxLength": 32
+        },
+        "max_version": {
+          "type": "string",
+          "description": "The maximum BYOND version.build clients are allowed.",
+          "pattern": "^\\d+\\.\\d+$",
+          "maxLength": 32
+        },
+        "blacklisted_versions": {
+          "type": "array",
+          "description": "Specific BYOND version.build strings that are blocked.",
+          "maxItems": 50,
+          "items": {
+            "type": "string",
+            "pattern": "^\\d+\\.\\d+$",
+            "maxLength": 32
+          }
+        }
+      },
+      "additionalProperties": false
     },
     "round": {
       "type": "object",
@@ -45,7 +102,8 @@
       "properties": {
         "map_name": {
           "type": "string",
-          "description": "The name of the map currently being played."
+          "description": "The name of the map currently being played.",
+          "maxLength": 64
         },
         "duration": {
           "type": "number",
@@ -53,15 +111,18 @@
         },
         "id": {
           "type": "string",
-          "description": "The unique identifier of the current round."
+          "description": "The unique identifier of the current round.",
+          "maxLength": 32
         },
         "security_level": {
           "type": "string",
-          "description": "The current security level of the round."
+          "description": "The current security level of the round.",
+          "maxLength": 32
         },
         "gamemode": {
           "type": "string",
-          "description": "The current gamemode being played."
+          "description": "The current gamemode being played.",
+          "maxLength": 64
         }
       },
       "additionalProperties": false

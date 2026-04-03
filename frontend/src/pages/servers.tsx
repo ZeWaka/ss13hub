@@ -20,10 +20,10 @@ const SECURITY_COLORS: Record<string, string> = {
 };
 
 function ServerItem({ server }: { server: Server }) {
-  const status = server.status;
-  const round = status?.round;
-  const name = status?.display_name ?? server.address;
-  const players = status?.pop ?? 0;
+  const { status } = server;
+  const round = status.round;
+  const name = status.display_name;
+  const players = status.pop;
 
   const modeMapParts: string[] = [];
   if (round?.gamemode) modeMapParts.push(round.gamemode);
@@ -37,44 +37,42 @@ function ServerItem({ server }: { server: Server }) {
     <div className="ServerItem">
       <div className="ServerItem__info">
         <div className="ServerItem__name">{name}</div>
-        {status ? (
-          <div className="ServerItem__details">
-            {modeMapParts.length > 0 && (
-              <div className="ServerItem__detail-line">
-                {modeMapParts.join(" \u00b7 ")}
-              </div>
-            )}
-            {(roundParts.length > 0 || round?.security_level) && (
-              <div className="ServerItem__detail-line">
-                {roundParts.join(" \u00b7 ")}
-                {round?.security_level && round.security_level !== "no_warning" && (
-                  <>
-                    {roundParts.length > 0 && " \u00b7 "}
-                    <span style={{ color: SECURITY_COLORS[round.security_level] ?? "inherit" }}>
-                      {round.security_level.charAt(0).toUpperCase() + round.security_level.slice(1)}
-                    </span>
-                  </>
-                )}
-              </div>
-            )}
-            {status.server_tags && status.server_tags.length > 0 && (
-              <div className="ServerItem__tags">
-                {status.server_tags.map((tag) => (
-                  <span key={tag} className="Tag">{tag}</span>
-                ))}
-              </div>
-            )}
-            {status.description && (
-              <div className="ServerItem__description">{status.description}</div>
-            )}
-          </div>
-        ) : null}
+        <div className="ServerItem__details">
+          {modeMapParts.length > 0 && (
+            <div className="ServerItem__detail-line">
+              {modeMapParts.join(" \u00b7 ")}
+            </div>
+          )}
+          {(roundParts.length > 0 || round?.security_level) && (
+            <div className="ServerItem__detail-line">
+              {roundParts.join(" \u00b7 ")}
+              {round?.security_level && round.security_level !== "no_warning" && (
+                <>
+                  {roundParts.length > 0 && " \u00b7 "}
+                  <span style={{ color: SECURITY_COLORS[round.security_level] ?? "inherit" }}>
+                    {round.security_level.charAt(0).toUpperCase() + round.security_level.slice(1)}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+          {status.server_tags && status.server_tags.length > 0 && (
+            <div className="ServerItem__tags">
+              {status.server_tags.map((tag) => (
+                <span key={tag} className="Tag">{tag}</span>
+              ))}
+            </div>
+          )}
+          {status.description && (
+            <div className="ServerItem__description">{status.description}</div>
+          )}
+        </div>
       </div>
       <div className="ServerItem__status">
         <div className="ServerItem__players">
           <FontAwesomeIcon icon={faUsers} />
           {players}
-          {status?.pop_cap != null && `/${status.pop_cap}`}
+          {status.pop_cap != null && `/${status.pop_cap}`}
         </div>
       </div>
     </div>
@@ -88,7 +86,7 @@ export function ServersPage() {
     refetchInterval: 20_000,
   });
 
-  const totalPlayers = servers?.reduce((sum, s) => sum + (s.status?.pop ?? 0), 0) ?? 0;
+  const totalPlayers = servers?.reduce((sum, s) => sum + s.status.pop, 0) ?? 0;
 
   return (
     <Stack vertical fill>

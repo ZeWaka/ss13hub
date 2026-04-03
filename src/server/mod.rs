@@ -21,8 +21,12 @@ pub struct ServerStatus {
     pub network_identifier: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server_tags: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub client_version: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_engine"
+    )]
+    pub engine: Option<EngineInfo>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -48,6 +52,16 @@ pub struct ServerLink {
     pub link: String,
     #[serde(rename = "type")]
     pub link_type: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EngineInfo {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blacklisted_versions: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -82,10 +96,11 @@ impl ServerStatus {
             .take()
             .or_else(|| prev.network_identifier.clone());
         self.server_tags = self.server_tags.take().or_else(|| prev.server_tags.clone());
-        self.client_version = self
-            .client_version
-            .take()
-            .or_else(|| prev.client_version.clone());
+        match (&mut self.engine, &prev.engine) {
+            (Some(new), Some(old)) => new.backfill_from(old),
+            (None, Some(_)) => self.engine = prev.engine.clone(),
+            _ => {}
+        }
         self.connection_address = self
             .connection_address
             .take()
@@ -114,6 +129,17 @@ impl RoundInfo {
     }
 }
 
+impl EngineInfo {
+    fn backfill_from(&mut self, prev: &EngineInfo) {
+        self.min_version = self.min_version.take().or_else(|| prev.min_version.clone());
+        self.max_version = self.max_version.take().or_else(|| prev.max_version.clone());
+        self.blacklisted_versions = self
+            .blacklisted_versions
+            .take()
+            .or_else(|| prev.blacklisted_versions.clone());
+    }
+}
+
 /// Deserialize a value that may be a string, number, or null into Option<String>.
 fn deserialize_string_or_number<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
 where
@@ -136,6 +162,19 @@ where
 {
     let value = serde_json::Value::deserialize(deserializer)?;
     match serde_json::from_value::<RoundInfo>(value) {
+        Ok(info) => Ok(Some(info)),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Deserialize engine info, falling back to None if the value is not a valid object
+/// (e.g. DM sends an empty list as `[]` instead of `{}`)
+fn deserialize_engine<'de, D>(deserializer: D) -> Result<Option<EngineInfo>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    match serde_json::from_value::<EngineInfo>(value) {
         Ok(info) => Ok(Some(info)),
         Err(_) => Ok(None),
     }
@@ -176,8 +215,19 @@ pub fn sanitize_status(status: &mut ServerStatus) {
     if let Some(ref mut v) = status.network_identifier {
         truncate(v, 64);
     }
-    if let Some(ref mut v) = status.client_version {
-        truncate(v, 32);
+    if let Some(ref mut engine) = status.engine {
+        if let Some(ref mut v) = engine.min_version {
+            truncate(v, 32);
+        }
+        if let Some(ref mut v) = engine.max_version {
+            truncate(v, 32);
+        }
+        if let Some(ref mut versions) = engine.blacklisted_versions {
+            versions.truncate(50);
+            for v in versions.iter_mut() {
+                truncate(v, 32);
+            }
+        }
     }
     if let Some(ref mut round) = status.round {
         if let Some(ref mut v) = round.map_name {

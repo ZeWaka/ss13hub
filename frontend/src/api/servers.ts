@@ -27,9 +27,10 @@ export interface ServerStatus {
 }
 
 export interface Server {
+  id: string;
   address: string;
   auth_methods?: string[];
-  status?: ServerStatus;
+  status: ServerStatus;
 }
 
 export async function getServers(): Promise<Server[]> {
