@@ -17,7 +17,7 @@ async fn join_and_authenticate(pool: PgPool) {
     let (status, body) = post_json_auth(
         &app,
         "/api/session/join",
-        json!({"server_ip": "127.0.0.1", "server_port": 1337}),
+        json!({"server_id": server_id}),
         &token,
     )
     .await;
@@ -43,7 +43,7 @@ async fn ticket_reuse_rejected(pool: PgPool) {
     let (_, body) = post_json_auth(
         &app,
         "/api/session/join",
-        json!({"server_ip": "127.0.0.1", "server_port": 1337}),
+        json!({"server_id": server_id}),
         &token,
     )
     .await;
@@ -72,12 +72,12 @@ async fn ticket_reuse_rejected(pool: PgPool) {
 async fn ticket_wrong_server_id(pool: PgPool) {
     let app = test_app(pool.clone());
     let (_uid, token) = register_and_login(&app, "alice", "alice@test.com", "password123").await;
-    let _server_id = insert_test_server(&pool, 1337).await;
+    let server_id = insert_test_server(&pool, 1337).await;
 
     let (_, body) = post_json_auth(
         &app,
         "/api/session/join",
-        json!({"server_ip": "127.0.0.1", "server_port": 1337}),
+        json!({"server_id": server_id}),
         &token,
     )
     .await;
@@ -117,7 +117,7 @@ async fn join_nonexistent_server(pool: PgPool) {
     let (status, _) = post_json_auth(
         &app,
         "/api/session/join",
-        json!({"server_ip": "10.0.0.1", "server_port": 9999}),
+        json!({"server_id": "00000000-0000-0000-0000-000000000000"}),
         &token,
     )
     .await;
@@ -144,7 +144,7 @@ async fn authenticate_with_linked_byond_account(pool: PgPool) {
     let (_, body) = post_json_auth(
         &app,
         "/api/session/join",
-        json!({"server_ip": "127.0.0.1", "server_port": 1337}),
+        json!({"server_id": server_id}),
         &token,
     )
     .await;
@@ -175,7 +175,7 @@ async fn join_with_hwid(pool: PgPool) {
     let (status, body) = post_json_auth(
         &app,
         "/api/session/join",
-        json!({"server_ip": "127.0.0.1", "server_port": 1337, "hwid": hwid_b64}),
+        json!({"server_id": server_id, "hwid": hwid_b64}),
         &token,
     )
     .await;
