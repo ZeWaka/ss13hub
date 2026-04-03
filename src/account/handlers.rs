@@ -264,16 +264,10 @@ async fn generate_recovery_codes(pool: &sqlx::PgPool, user_id: Uuid) -> AppResul
 
     let mut codes = Vec::with_capacity(10);
     for _ in 0..10 {
-        let mut bytes = [0u8; 8];
+        let mut bytes = [0u8; 5];
         rand::thread_rng().fill_bytes(&mut bytes);
-        let raw = base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, bytes);
-        let chars: String = raw
-            .chars()
-            .filter(|c| c.is_alphanumeric())
-            .take(10)
-            .collect::<String>()
-            .to_lowercase();
-        let formatted = format!("{}-{}", &chars[..5], &chars[5..]);
+        let hex: String = bytes.iter().map(|b| format!("{:02x}", b)).collect();
+        let formatted = format!("{}-{}", &hex[..5], &hex[5..]);
         let hash = password::hash_password(&formatted)?;
 
         sqlx::query("INSERT INTO recovery_codes (user_id, code_hash) VALUES ($1, $2)")
@@ -292,13 +286,23 @@ pub async fn link_provider(
     State(state): State<AppState>,
     user: SessionUser,
     Path(provider): Path<String>,
-) -> AppResult<()> {
-    // This endpoint is hit after the user has completed OAuth and the frontend
-    // has the provider user info. For now, return a redirect to the OAuth authorize flow.
-    // The full link flow would involve storing a "pending link" state.
-    Err(AppError::BadRequest(
-        "use /api/auth/oauth/{provider}/authorize to start the link flow".into(),
-    ))
+) -> AppResult<axum::response::Redirect> {
+    use crate::auth::oauth::{build_authorize_url, generate_oauth_state};
+
+    let oauth_state = generate_oauth_state();
+
+    sqlx::query(
+        "INSERT INTO oauth_states (state, provider, link_user_id, expires_at) VALUES ($1, $2, $3, NOW() + INTERVAL '10 minutes')",
+    )
+    .bind(&oauth_state)
+    .bind(&provider)
+    .bind(user.user_id)
+    .execute(&state.pool)
+    .await?;
+
+    let url = build_authorize_url(&state.config, &provider, &oauth_state)?;
+
+    Ok(axum::response::Redirect::temporary(&url))
 }
 
 pub async fn unlink_provider(

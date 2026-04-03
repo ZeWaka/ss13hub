@@ -222,22 +222,7 @@ pub async fn authorize_handler(
     .execute(&state.pool)
     .await?;
 
-    let url = match provider.as_str() {
-        "discord" => {
-            let config = state
-                .config
-                .oauth
-                .discord
-                .as_ref()
-                .ok_or(AppError::NotFound)?;
-            DiscordProvider::new(config).authorize_url(&oauth_state)
-        }
-        "bab" => {
-            let config = state.config.oauth.bab.as_ref().ok_or(AppError::NotFound)?;
-            BabProvider::new(config).authorize_url(&oauth_state)
-        }
-        _ => return Err(AppError::NotFound),
-    };
+    let url = build_authorize_url(&state.config, &provider, &oauth_state)?;
 
     Ok(Redirect::temporary(&url))
 }
@@ -253,36 +238,16 @@ pub async fn callback_handler(
     Path(provider_name): Path<String>,
     Query(query): Query<CallbackQuery>,
 ) -> AppResult<Json<CallbackResponse>> {
-    let rows_affected = sqlx::query_scalar::<_, i64>(
-        "WITH deleted AS (DELETE FROM oauth_states WHERE state = $1 AND provider = $2 AND expires_at > NOW() RETURNING 1) SELECT COUNT(*) FROM deleted",
+    let oauth_row = sqlx::query_as::<_, OAuthStateRow>(
+        "DELETE FROM oauth_states WHERE state = $1 AND provider = $2 AND expires_at > NOW() RETURNING link_user_id",
     )
     .bind(&query.state)
     .bind(&provider_name)
-    .fetch_one(&state.pool)
-    .await?;
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(|| AppError::BadRequest("invalid or expired oauth state".to_string()))?;
 
-    if rows_affected == 0 {
-        return Err(AppError::BadRequest(
-            "invalid or expired oauth state".to_string(),
-        ));
-    }
-
-    let provider: Box<dyn OAuthProvider> = match provider_name.as_str() {
-        "discord" => {
-            let config = state
-                .config
-                .oauth
-                .discord
-                .as_ref()
-                .ok_or(AppError::NotFound)?;
-            Box::new(DiscordProvider::new(config))
-        }
-        "bab" => {
-            let config = state.config.oauth.bab.as_ref().ok_or(AppError::NotFound)?;
-            Box::new(BabProvider::new(config))
-        }
-        _ => return Err(AppError::NotFound),
-    };
+    let provider = build_provider(&state.config, &provider_name)?;
 
     let tokens = provider
         .exchange_code(&query.code)
@@ -294,11 +259,69 @@ pub async fn callback_handler(
         .await
         .map_err(|e| AppError::BadRequest(format!("failed to get user info: {e}")))?;
 
+    if let Some(link_user_id) = oauth_row.link_user_id {
+        let existing = sqlx::query_scalar::<_, Uuid>(
+            "SELECT user_id FROM external_accounts WHERE provider = $1 AND provider_user_id = $2",
+        )
+        .bind(provider.name())
+        .bind(&user_info.provider_user_id)
+        .fetch_optional(&state.pool)
+        .await?;
+
+        if let Some(other_user_id) = existing {
+            if other_user_id == link_user_id {
+                return Err(AppError::Conflict("this account is already linked".into()));
+            }
+            return Err(AppError::Conflict(
+                "this external account is already linked to another user".into(),
+            ));
+        }
+
+        crate::account::queries::link_external_account(
+            &state.pool,
+            link_user_id,
+            provider.name(),
+            &user_info.provider_user_id,
+            user_info.username.as_deref(),
+        )
+        .await?;
+
+        crate::audit::log_action(
+            &state.pool,
+            Some(link_user_id),
+            Some(link_user_id),
+            crate::audit::AuditAction::ExternalAccountLinked,
+            serde_json::json!({
+                "provider": provider.name(),
+                "provider_user_id": user_info.provider_user_id,
+            }),
+            None,
+        )
+        .await?;
+
+        let (token, expire_time) = super::session::create_session(
+            &state.pool,
+            link_user_id,
+            state.config.auth.session_lifetime_days,
+        )
+        .await?;
+
+        let username = sqlx::query_scalar::<_, String>("SELECT username FROM users WHERE id = $1")
+            .bind(link_user_id)
+            .fetch_one(&state.pool)
+            .await?;
+
+        return Ok(Json(CallbackResponse {
+            token,
+            expire_time,
+            user_id: link_user_id,
+            username,
+            linked: true,
+        }));
+    }
+
     let existing = sqlx::query_scalar::<_, Uuid>(
-        r#"
-        SELECT user_id FROM external_accounts
-        WHERE provider = $1 AND provider_user_id = $2
-        "#,
+        "SELECT user_id FROM external_accounts WHERE provider = $1 AND provider_user_id = $2",
     )
     .bind(provider.name())
     .bind(&user_info.provider_user_id)
@@ -334,6 +357,11 @@ pub async fn callback_handler(
     }
 }
 
+#[derive(sqlx::FromRow)]
+struct OAuthStateRow {
+    link_user_id: Option<Uuid>,
+}
+
 #[derive(serde::Serialize)]
 pub struct CallbackResponse {
     pub token: String,
@@ -343,7 +371,42 @@ pub struct CallbackResponse {
     pub linked: bool,
 }
 
-fn generate_oauth_state() -> String {
+pub fn build_authorize_url(
+    config: &crate::config::Config,
+    provider: &str,
+    oauth_state: &str,
+) -> AppResult<String> {
+    match provider {
+        "discord" => {
+            let c = config.oauth.discord.as_ref().ok_or(AppError::NotFound)?;
+            Ok(DiscordProvider::new(c).authorize_url(oauth_state))
+        }
+        "bab" => {
+            let c = config.oauth.bab.as_ref().ok_or(AppError::NotFound)?;
+            Ok(BabProvider::new(c).authorize_url(oauth_state))
+        }
+        _ => Err(AppError::NotFound),
+    }
+}
+
+pub fn build_provider(
+    config: &crate::config::Config,
+    name: &str,
+) -> AppResult<Box<dyn OAuthProvider>> {
+    match name {
+        "discord" => {
+            let c = config.oauth.discord.as_ref().ok_or(AppError::NotFound)?;
+            Ok(Box::new(DiscordProvider::new(c)))
+        }
+        "bab" => {
+            let c = config.oauth.bab.as_ref().ok_or(AppError::NotFound)?;
+            Ok(Box::new(BabProvider::new(c)))
+        }
+        _ => Err(AppError::NotFound),
+    }
+}
+
+pub fn generate_oauth_state() -> String {
     use rand::RngCore;
     let mut bytes = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut bytes);
