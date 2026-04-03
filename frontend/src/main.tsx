@@ -26,6 +26,7 @@ import { AdminServersPage } from "./pages/admin/servers";
 import { AdminUserDetailPage } from "./pages/admin/user-detail";
 import { ConfirmEmailPage } from "./pages/confirm-email";
 import { ResetPasswordPage } from "./pages/reset-password";
+import { ForgotPasswordPage } from "./pages/forgot-password";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -43,7 +44,8 @@ function AppShell() {
   const matches = useMatches();
   const currentPath = matches[matches.length - 1]?.pathname ?? "/servers";
   const isAuthPage = currentPath === "/login" || currentPath === "/register"
-    || currentPath === "/confirm-email" || currentPath === "/reset-password";
+    || currentPath === "/confirm-email" || currentPath === "/reset-password"
+    || currentPath === "/forgot-password";
 
   const handleLogout = async () => {
     await logout();
@@ -216,6 +218,12 @@ const adminServersRoute = createRoute({
   },
 });
 
+const forgotPasswordRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/forgot-password",
+  component: ForgotPasswordPage,
+});
+
 const confirmEmailRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/confirm-email",
@@ -246,6 +254,7 @@ const routeTree = rootRoute.addChildren([
   registerRoute,
   serversRoute,
   accountRoute,
+  forgotPasswordRoute,
   confirmEmailRoute,
   resetPasswordRoute,
   adminUsersRoute,

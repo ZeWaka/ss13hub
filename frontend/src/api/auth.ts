@@ -64,6 +64,13 @@ export async function getMe(): Promise<AuthMeResponse> {
   return apiFetch("/api/auth/me");
 }
 
+export async function forgotPassword(email: string): Promise<void> {
+  return apiFetch("/api/auth/forgot-password", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
 export async function confirmEmail(token: string): Promise<void> {
   return apiFetch("/api/auth/confirm-email", {
     method: "POST",

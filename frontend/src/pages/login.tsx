@@ -113,6 +113,11 @@ export function LoginPage() {
               </Link>
             </Box>
           </Stack.Item>
+          <Stack.Item>
+            <Link to="/forgot-password" style={{ color: "var(--color-hyperlink)", fontSize: "0.917em" }}>
+              Forgot password?
+            </Link>
+          </Stack.Item>
         </Stack>
       </Section>
     </Box>
