@@ -1,25 +1,42 @@
-import { useState } from "react";
+import HCaptcha from "@hcaptcha/react-hcaptcha";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { useRef, useState } from "react";
 import { Section, Stack, Box, Button, Input, NoticeBox } from "tgui-core/components";
 import { register } from "../api/auth";
 import { formatError } from "../api/client";
+import { getPublicConfig } from "../api/config";
 
 export function RegisterPage() {
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [captchaToken, setCaptchaToken] = useState<string | undefined>();
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
   const [loading, setLoading] = useState(false);
+  const captchaRef = useRef<HCaptcha>(null);
+
+  const { data: hcaptchaSitekey } = useQuery({
+    queryKey: ["publicConfig"],
+    queryFn: async () => (await getPublicConfig()).hcaptcha_sitekey,
+    staleTime: Infinity,
+  });
 
   const handleSubmit = async () => {
+    if (hcaptchaSitekey && !captchaToken) {
+      setError("Please complete the captcha.");
+      return;
+    }
     setError("");
     setLoading(true);
     try {
-      await register(username, email, password);
+      await register(username, email, password, captchaToken);
       setSuccess(true);
     } catch (err: unknown) {
       setError(formatError(err));
+      captchaRef.current?.resetCaptcha();
+      setCaptchaToken(undefined);
     } finally {
       setLoading(false);
     }
@@ -75,6 +92,17 @@ export function RegisterPage() {
               onKeyDown={(e) => e.key === "Enter" && handleSubmit()}
             />
           </Stack.Item>
+          {hcaptchaSitekey && (
+            <Stack.Item>
+              <HCaptcha
+                ref={captchaRef}
+                sitekey={hcaptchaSitekey}
+                theme="dark"
+                onVerify={(token) => setCaptchaToken(token)}
+                onExpire={() => setCaptchaToken(undefined)}
+              />
+            </Stack.Item>
+          )}
           {error && (
             <Stack.Item>
               <NoticeBox danger>{error}</NoticeBox>

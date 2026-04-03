@@ -18,6 +18,8 @@ pub struct Config {
     pub background: BackgroundConfig,
     #[serde(default)]
     pub scraper: Option<ScraperConfig>,
+    #[serde(default)]
+    pub hcaptcha: Option<HcaptchaConfig>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -188,6 +190,12 @@ fn default_scraper_interval() -> u64 {
     60
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct HcaptchaConfig {
+    pub site_key: String,
+    pub secret_key: String,
+}
+
 impl Default for AuthConfig {
     fn default() -> Self {
         Self {
@@ -265,6 +273,12 @@ impl Config {
         }
         if let Some(ref mut bab) = config.oauth.bab {
             env_override(&mut bab.client_secret, "SS13HUB_OAUTH__BAB__CLIENT_SECRET");
+        }
+        if let Some(ref mut hcaptcha) = config.hcaptcha {
+            env_override(
+                &mut hcaptcha.secret_key,
+                "SS13HUB_HCAPTCHA__SECRET_KEY",
+            );
         }
 
         Ok(config)

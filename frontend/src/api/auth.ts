@@ -37,10 +37,16 @@ export async function register(
   username: string,
   email: string,
   password: string,
+  captchaToken?: string,
 ): Promise<{ user_id: string }> {
   return apiFetch("/api/auth/register", {
     method: "POST",
-    body: JSON.stringify({ username, email, password }),
+    body: JSON.stringify({
+      username,
+      email,
+      password,
+      captcha_token: captchaToken || undefined,
+    }),
   });
 }
 

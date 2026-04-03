@@ -13,7 +13,9 @@ pub mod tasks;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use axum::Router;
+use axum::extract::State;
+use axum::routing::get;
+use axum::{Json, Router};
 use tokio::sync::RwLock;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
@@ -23,6 +25,7 @@ use crate::state::AppState;
 /// Build the full application router with the given state.
 pub fn build_router(state: AppState) -> Router {
     Router::new()
+        .route("/api/config", get(public_config))
         .merge(auth::router())
         .merge(account::router())
         .merge(server::router())
@@ -31,6 +34,12 @@ pub fn build_router(state: AppState) -> Router {
         .layer(TraceLayer::new_for_http())
         .layer(CorsLayer::permissive())
         .with_state(state)
+}
+
+async fn public_config(State(state): State<AppState>) -> Json<serde_json::Value> {
+    Json(serde_json::json!({
+        "hcaptcha_sitekey": state.config.hcaptcha.as_ref().map(|c| &c.site_key),
+    }))
 }
 
 /// Build an AppState from a pool and default test config.

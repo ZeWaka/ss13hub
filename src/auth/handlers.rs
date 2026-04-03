@@ -14,6 +14,7 @@ pub struct RegisterRequest {
     pub username: String,
     pub email: String,
     pub password: String,
+    pub captcha_token: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -26,6 +27,15 @@ pub async fn register(
     Json(req): Json<RegisterRequest>,
 ) -> AppResult<Json<RegisterResponse>> {
     tracing::info!(username = %req.username, email = %req.email, "register request");
+
+    if let Some(ref hcaptcha) = state.config.hcaptcha {
+        let token = req
+            .captcha_token
+            .as_deref()
+            .ok_or_else(|| AppError::BadRequest("captcha token is required".into()))?;
+        verify_hcaptcha(&hcaptcha.secret_key, token).await?;
+    }
+
     let config = &state.config.auth;
 
     if req.username.len() < config.min_username_length
@@ -425,6 +435,29 @@ pub async fn reset_password(
         None,
     )
     .await?;
+
+    Ok(())
+}
+
+async fn verify_hcaptcha(secret: &str, token: &str) -> AppResult<()> {
+    #[derive(Deserialize)]
+    struct HcaptchaResponse {
+        success: bool,
+    }
+
+    let resp: HcaptchaResponse = reqwest::Client::new()
+        .post("https://api.hcaptcha.com/siteverify")
+        .form(&[("secret", secret), ("response", token)])
+        .send()
+        .await
+        .map_err(|e| AppError::BadRequest(format!("captcha verification failed: {e}")))?
+        .json()
+        .await
+        .map_err(|e| AppError::BadRequest(format!("captcha verification failed: {e}")))?;
+
+    if !resp.success {
+        return Err(AppError::BadRequest("captcha verification failed".into()));
+    }
 
     Ok(())
 }
