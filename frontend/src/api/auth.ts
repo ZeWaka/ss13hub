@@ -64,6 +64,20 @@ export async function getMe(): Promise<AuthMeResponse> {
   return apiFetch("/api/auth/me");
 }
 
+export async function confirmEmail(token: string): Promise<void> {
+  return apiFetch("/api/auth/confirm-email", {
+    method: "POST",
+    body: JSON.stringify({ token }),
+  });
+}
+
+export async function resetPassword(token: string, newPassword: string): Promise<void> {
+  return apiFetch("/api/auth/reset-password", {
+    method: "POST",
+    body: JSON.stringify({ token, new_password: newPassword }),
+  });
+}
+
 export function isLoggedIn(): boolean {
   return getToken() !== null;
 }

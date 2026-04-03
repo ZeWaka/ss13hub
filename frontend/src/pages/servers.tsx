@@ -1,4 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { faUsers } from "@fortawesome/free-solid-svg-icons";
 import { Stack, Box, NoticeBox } from "tgui-core/components";
 import { getServers, type Server } from "../api/servers";
 
@@ -53,13 +55,6 @@ function ServerItem({ server }: { server: Server }) {
                 )}
               </div>
             )}
-            {server.auth_methods && server.auth_methods.length > 0 && (
-              <div className="ServerItem__tags">
-                {server.auth_methods.map((m) => (
-                  <span key={m} className="Tag">{m}</span>
-                ))}
-              </div>
-            )}
             {ts.tags && ts.tags.length > 0 && (
               <div className="ServerItem__tags">
                 {ts.tags.map((tag) => (
@@ -76,6 +71,7 @@ function ServerItem({ server }: { server: Server }) {
       </div>
       <div className="ServerItem__status">
         <div className="ServerItem__players">
+          <FontAwesomeIcon icon={faUsers} />
           {isOnline ? (
             <>
               {server.players}

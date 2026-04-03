@@ -58,8 +58,13 @@ pub async fn change_email(
 
     let email_sender = state.email_sender.clone();
     let new_email = req.new_email.clone();
+    let public_url = state.config.server.public_url.clone();
     tokio::spawn(async move {
-        let body = format!("Please confirm your new email using this token: {token}");
+        let confirm_url = format!("{public_url}/confirm-email?token={token}");
+        let body = format!(
+            "Please confirm your new email by clicking the link below:<br>\
+             <a href=\"{confirm_url}\">{confirm_url}</a>"
+        );
         if let Err(e) = email_sender
             .send_email(&new_email, "SS13Hub Email Change Confirmation", &body)
             .await

@@ -14,6 +14,7 @@ pub fn test_app(pool: PgPool) -> Router {
         server: ServerConfig {
             host: "127.0.0.1".into(),
             port: 3000,
+            public_url: "http://localhost:3000".into(),
         },
         database: DatabaseConfig {
             url: String::new(), // not used, pool is already connected

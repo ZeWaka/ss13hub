@@ -24,6 +24,8 @@ import { AdminUsersPage } from "./pages/admin/users";
 import { AdminAuditLogsPage } from "./pages/admin/audit-logs";
 import { AdminServersPage } from "./pages/admin/servers";
 import { AdminUserDetailPage } from "./pages/admin/user-detail";
+import { ConfirmEmailPage } from "./pages/confirm-email";
+import { ResetPasswordPage } from "./pages/reset-password";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -40,7 +42,8 @@ function AppShell() {
   const navigate = useNavigate();
   const matches = useMatches();
   const currentPath = matches[matches.length - 1]?.pathname ?? "/servers";
-  const isAuthPage = currentPath === "/login" || currentPath === "/register";
+  const isAuthPage = currentPath === "/login" || currentPath === "/register"
+    || currentPath === "/confirm-email" || currentPath === "/reset-password";
 
   const handleLogout = async () => {
     await logout();
@@ -213,12 +216,38 @@ const adminServersRoute = createRoute({
   },
 });
 
+const confirmEmailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/confirm-email",
+  validateSearch: (search: Record<string, unknown>) => ({
+    token: (search.token as string) ?? "",
+  }),
+  component: () => {
+    const { token } = confirmEmailRoute.useSearch();
+    return <ConfirmEmailPage token={token} />;
+  },
+});
+
+const resetPasswordRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/reset-password",
+  validateSearch: (search: Record<string, unknown>) => ({
+    token: (search.token as string) ?? "",
+  }),
+  component: () => {
+    const { token } = resetPasswordRoute.useSearch();
+    return <ResetPasswordPage token={token} />;
+  },
+});
+
 const routeTree = rootRoute.addChildren([
   indexRoute,
   loginRoute,
   registerRoute,
   serversRoute,
   accountRoute,
+  confirmEmailRoute,
+  resetPasswordRoute,
   adminUsersRoute,
   adminUserDetailRoute,
   adminAuditLogsRoute,

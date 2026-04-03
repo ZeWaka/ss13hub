@@ -35,6 +35,14 @@ pub struct ServerConfig {
     pub host: String,
     #[serde(default = "default_port")]
     pub port: u16,
+    /// Public-facing URL of the hub (e.g. "https://ss13.cm-ss13.com")
+    /// Used to construct links in emails.
+    #[serde(default = "default_public_url")]
+    pub public_url: String,
+}
+
+fn default_public_url() -> String {
+    "http://localhost:3000".into()
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -134,6 +142,7 @@ fn default_server() -> ServerConfig {
     ServerConfig {
         host: default_host(),
         port: default_port(),
+        public_url: default_public_url(),
     }
 }
 fn default_host() -> String {

@@ -92,9 +92,14 @@ pub async fn register(
 
     let email_sender = state.email_sender.clone();
     let email = req.email.clone();
+    let public_url = state.config.server.public_url.clone();
     tokio::spawn(async move {
-        let body =
-            format!("Welcome to SS13Hub! Please confirm your email using this token: {token}");
+        let confirm_url = format!("{public_url}/confirm-email?token={token}");
+        let body = format!(
+            "Welcome to SS13Hub!<br><br>\
+             Please confirm your email by clicking the link below:<br>\
+             <a href=\"{confirm_url}\">{confirm_url}</a>"
+        );
         if let Err(e) = email_sender
             .send_email(&email, "Confirm your SS13Hub account", &body)
             .await
@@ -354,8 +359,15 @@ pub async fn forgot_password(
 
         let email_sender = state.email_sender.clone();
         let email = req.email.clone();
+        let public_url = state.config.server.public_url.clone();
         tokio::spawn(async move {
-            let body = format!("Your password reset token: {token}");
+            let reset_url = format!("{public_url}/reset-password?token={token}");
+            let body = format!(
+                "A password reset was requested for your SS13Hub account.<br><br>\
+                 Click the link below to reset your password:<br>\
+                 <a href=\"{reset_url}\">{reset_url}</a><br><br>\
+                 If you did not request this, you can ignore this email."
+            );
             if let Err(e) = email_sender
                 .send_email(&email, "SS13Hub Password Reset", &body)
                 .await

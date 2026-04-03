@@ -225,10 +225,13 @@ body {
 }
 
 .ServerItem__players {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 14px;
   color: #466086;
   min-width: 50px;
-  text-align: right;
+  justify-content: flex-end;
 }
 
 // Tag badge
