@@ -264,10 +264,15 @@ async fn generate_recovery_codes(pool: &sqlx::PgPool, user_id: Uuid) -> AppResul
 
     let mut codes = Vec::with_capacity(10);
     for _ in 0..10 {
-        let mut bytes = [0u8; 5];
+        let mut bytes = [0u8; 8];
         rand::thread_rng().fill_bytes(&mut bytes);
         let raw = base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, bytes);
-        let chars: String = raw.chars().take(10).collect::<String>().to_lowercase();
+        let chars: String = raw
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .take(10)
+            .collect::<String>()
+            .to_lowercase();
         let formatted = format!("{}-{}", &chars[..5], &chars[5..]);
         let hash = password::hash_password(&formatted)?;
 
