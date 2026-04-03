@@ -45,3 +45,7 @@ ip_retention_days = 14
 # [scraper]
 # url = "http://localhost:3333"
 # poll_interval_secs = 60
+
+# [hcaptcha]
+# site_key = "your-site-key"
+# secret_key = "your-secret-key"

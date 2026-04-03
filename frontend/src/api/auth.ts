@@ -20,6 +20,7 @@ export async function login(
   usernameOrEmail: string,
   password: string,
   totpCode?: string,
+  recoveryCode?: string,
 ): Promise<LoginResponse> {
   const resp = await apiFetch<LoginResponse>("/api/auth/login", {
     method: "POST",
@@ -27,6 +28,7 @@ export async function login(
       username_or_email: usernameOrEmail,
       password,
       totp_code: totpCode || undefined,
+      recovery_code: recoveryCode || undefined,
     }),
   });
   setToken(resp.token);

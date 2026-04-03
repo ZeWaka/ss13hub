@@ -131,6 +131,7 @@ pub struct LoginRequest {
     pub username_or_email: String,
     pub password: String,
     pub totp_code: Option<String>,
+    pub recovery_code: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -168,13 +169,17 @@ pub async fn login(
     }
 
     if user.two_factor_enabled {
-        let code = req.totp_code.as_deref().ok_or(AppError::Requires2FA)?;
-        let secret = user
-            .two_factor_secret
-            .as_deref()
-            .ok_or_else(|| anyhow::anyhow!("2FA enabled but no secret stored"))?;
-        if !super::totp::verify_code(secret, code) {
-            return Err(AppError::Unauthorized);
+        if let Some(ref recovery_code) = req.recovery_code {
+            consume_recovery_code(&state.pool, user.id, recovery_code).await?;
+        } else {
+            let code = req.totp_code.as_deref().ok_or(AppError::Requires2FA)?;
+            let secret = user
+                .two_factor_secret
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("2FA enabled but no secret stored"))?;
+            if !super::totp::verify_code(secret, code) {
+                return Err(AppError::Unauthorized);
+            }
         }
     }
 
@@ -437,6 +442,37 @@ pub async fn reset_password(
     .await?;
 
     Ok(())
+}
+
+async fn consume_recovery_code(
+    pool: &sqlx::PgPool,
+    user_id: Uuid,
+    code: &str,
+) -> AppResult<()> {
+    let rows = sqlx::query_as::<_, RecoveryCodeRow>(
+        "SELECT id, code_hash FROM recovery_codes WHERE user_id = $1 AND used = FALSE",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+
+    for row in rows {
+        if password::verify_password(code, &row.code_hash) {
+            sqlx::query("UPDATE recovery_codes SET used = TRUE WHERE id = $1")
+                .bind(row.id)
+                .execute(pool)
+                .await?;
+            return Ok(());
+        }
+    }
+
+    Err(AppError::Unauthorized)
+}
+
+#[derive(sqlx::FromRow)]
+struct RecoveryCodeRow {
+    id: i64,
+    code_hash: String,
 }
 
 async fn verify_hcaptcha(secret: &str, token: &str) -> AppResult<()> {

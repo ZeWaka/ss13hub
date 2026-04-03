@@ -53,7 +53,11 @@ export async function enable2FA(): Promise<Enable2FAResponse> {
   return apiFetch("/api/account/enable-2fa", { method: "POST" });
 }
 
-export async function confirm2FA(code: string): Promise<void> {
+export interface Confirm2FAResponse {
+  recovery_codes: string[];
+}
+
+export async function confirm2FA(code: string): Promise<Confirm2FAResponse> {
   return apiFetch("/api/account/confirm-2fa", {
     method: "POST",
     body: JSON.stringify({ code }),

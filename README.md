@@ -11,8 +11,6 @@ The SS13Hub backend, providing for authentication and server listings to [Space 
 3. Send various API requests, and not see a frontend yet.
 
 ## TODO
-- hCaptcha for registration
-- 2FA recovery codes
 - Admin 2FA reset/password reset/session termination
 - GDPR export
 - Cleanup old audit data

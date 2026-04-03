@@ -191,6 +191,7 @@ function TwoFactorSection({ enabled, onSuccess }: { enabled: boolean; onSuccess:
   const [showModal, setShowModal] = useState(false);
   const [secret, setSecret] = useState<string | null>(null);
   const [otpauthUri, setOtpauthUri] = useState<string | null>(null);
+  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -214,11 +215,11 @@ function TwoFactorSection({ enabled, onSuccess }: { enabled: boolean; onSuccess:
     setError("");
     setLoading(true);
     try {
-      await confirm2FA(code);
+      const resp = await confirm2FA(code);
       setSecret(null);
       setOtpauthUri(null);
       setCode("");
-      setShowModal(false);
+      setRecoveryCodes(resp.recovery_codes);
       onSuccess();
     } catch (err: unknown) {
       setError(formatError(err));
@@ -231,8 +232,21 @@ function TwoFactorSection({ enabled, onSuccess }: { enabled: boolean; onSuccess:
     setShowModal(false);
     setSecret(null);
     setOtpauthUri(null);
+    setRecoveryCodes(null);
     setCode("");
     setError("");
+  };
+
+  const handleDownloadCodes = () => {
+    if (!recoveryCodes) return;
+    const text = recoveryCodes.join("\n");
+    const blob = new Blob([text], { type: "text/plain" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "ss13hub-recovery-codes.txt";
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleDisable = async () => {
@@ -281,68 +295,108 @@ function TwoFactorSection({ enabled, onSuccess }: { enabled: boolean; onSuccess:
           {error && <NoticeBox danger mt={0.5}>{error}</NoticeBox>}
         </>
       )}
-      {showModal && secret && createPortal(
+      {showModal && (secret || recoveryCodes) && createPortal(
         <Dimmer>
           <Modal>
-            <Section title="Set Up 2FA" buttons={
-              <Button color="transparent" compact onClick={handleCancel}>Close</Button>
-            }>
-              <Stack vertical>
-                <Stack.Item>
-                  <Box color="label">Scan this QR code with your authenticator app:</Box>
-                </Stack.Item>
-                {otpauthUri && (
+            {recoveryCodes ? (
+              <Section title="Recovery Codes" buttons={
+                <Button color="transparent" compact onClick={handleCancel}>Close</Button>
+              }>
+                <Stack vertical>
+                  <Stack.Item>
+                    <NoticeBox info>
+                      Save these recovery codes in a secure location. Each code can only be used once.
+                      You will not be able to see them again.
+                    </NoticeBox>
+                  </Stack.Item>
                   <Stack.Item>
                     <Box
-                      backgroundColor="white"
-                      p={0.5}
-                      style={{ display: "inline-block", borderRadius: "var(--border-radius-tiny)" }}
+                      backgroundColor="rgba(0,0,0,0.5)"
+                      p={1}
+                      style={{ fontFamily: "var(--font-family-mono)", lineHeight: "1.8" }}
                     >
-                      <QRCodeSVG value={otpauthUri} size={180} />
+                      {recoveryCodes.map((code) => (
+                        <Box key={code}>{code}</Box>
+                      ))}
                     </Box>
                   </Stack.Item>
-                )}
-                <Stack.Item>
-                  <Box color="label" fontSize="0.917em">Or enter this secret manually:</Box>
-                  <Box
-                    backgroundColor="rgba(0,0,0,0.5)"
-                    p={0.5}
-                    color="label"
-                    style={{ fontFamily: "var(--font-family-mono)", wordBreak: "break-all" }}
-                  >
-                    {secret}
-                  </Box>
-                </Stack.Item>
-                <Stack.Item>
-                  <Box color="label" mt={0.5}>Enter the 6-digit code to confirm:</Box>
-                </Stack.Item>
-                <Stack.Item>
-                  <Stack>
-                    <Stack.Item grow>
-                      <Input
-                        fluid
-                        placeholder="6-digit code"
-                        value={code}
-                        onChange={(val) => setCode(val)}
-                        maxLength={6}
-                        onEnter={handleConfirm}
-                        autoFocus
-                      />
-                    </Stack.Item>
-                    <Stack.Item>
-                      <Button disabled={loading || code.length < 6} onClick={handleConfirm}>
-                        Confirm
-                      </Button>
-                    </Stack.Item>
-                  </Stack>
-                </Stack.Item>
-                {error && (
                   <Stack.Item>
-                    <NoticeBox danger>{error}</NoticeBox>
+                    <Stack>
+                      <Stack.Item>
+                        <Button onClick={handleDownloadCodes}>
+                          Download Codes
+                        </Button>
+                      </Stack.Item>
+                      <Stack.Item>
+                        <Button onClick={handleCancel}>
+                          Done
+                        </Button>
+                      </Stack.Item>
+                    </Stack>
                   </Stack.Item>
-                )}
-              </Stack>
-            </Section>
+                </Stack>
+              </Section>
+            ) : (
+              <Section title="Set Up 2FA" buttons={
+                <Button color="transparent" compact onClick={handleCancel}>Close</Button>
+              }>
+                <Stack vertical>
+                  <Stack.Item>
+                    <Box color="label">Scan this QR code with your authenticator app:</Box>
+                  </Stack.Item>
+                  {otpauthUri && (
+                    <Stack.Item>
+                      <Box
+                        backgroundColor="white"
+                        p={0.5}
+                        style={{ display: "inline-block", borderRadius: "var(--border-radius-tiny)" }}
+                      >
+                        <QRCodeSVG value={otpauthUri} size={180} />
+                      </Box>
+                    </Stack.Item>
+                  )}
+                  <Stack.Item>
+                    <Box color="label" fontSize="0.917em">Or enter this secret manually:</Box>
+                    <Box
+                      backgroundColor="rgba(0,0,0,0.5)"
+                      p={0.5}
+                      color="label"
+                      style={{ fontFamily: "var(--font-family-mono)", wordBreak: "break-all" }}
+                    >
+                      {secret}
+                    </Box>
+                  </Stack.Item>
+                  <Stack.Item>
+                    <Box color="label" mt={0.5}>Enter the 6-digit code to confirm:</Box>
+                  </Stack.Item>
+                  <Stack.Item>
+                    <Stack>
+                      <Stack.Item grow>
+                        <Input
+                          fluid
+                          placeholder="6-digit code"
+                          value={code}
+                          onChange={(val) => setCode(val)}
+                          maxLength={6}
+                          onEnter={handleConfirm}
+                          autoFocus
+                        />
+                      </Stack.Item>
+                      <Stack.Item>
+                        <Button disabled={loading || code.length < 6} onClick={handleConfirm}>
+                          Confirm
+                        </Button>
+                      </Stack.Item>
+                    </Stack>
+                  </Stack.Item>
+                  {error && (
+                    <Stack.Item>
+                      <NoticeBox danger>{error}</NoticeBox>
+                    </Stack.Item>
+                  )}
+                </Stack>
+              </Section>
+            )}
           </Modal>
         </Dimmer>,
         document.getElementById("root")!,

@@ -11,7 +11,9 @@ export function LoginPage() {
   const [usernameOrEmail, setUsernameOrEmail] = useState("");
   const [password, setPassword] = useState("");
   const [totpCode, setTotpCode] = useState("");
+  const [recoveryCode, setRecoveryCode] = useState("");
   const [needs2FA, setNeeds2FA] = useState(false);
+  const [useRecovery, setUseRecovery] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -44,7 +46,12 @@ export function LoginPage() {
     setError("");
     setLoading(true);
     try {
-      await login(usernameOrEmail, password, needs2FA ? totpCode : undefined);
+      await login(
+        usernameOrEmail,
+        password,
+        needs2FA && !useRecovery ? totpCode : undefined,
+        needs2FA && useRecovery ? recoveryCode : undefined,
+      );
       invalidate();
       navigate({ to: "/account" });
     } catch (err: unknown) {
@@ -82,7 +89,7 @@ export function LoginPage() {
               onKeyDown={(e) => e.key === "Enter" && handleSubmit()}
             />
           </Stack.Item>
-          {needs2FA && (
+          {needs2FA && !useRecovery && (
             <Stack.Item>
               <Input
                 fluid
@@ -93,6 +100,30 @@ export function LoginPage() {
                 onEnter={handleSubmit}
                 autoFocus
               />
+            </Stack.Item>
+          )}
+          {needs2FA && useRecovery && (
+            <Stack.Item>
+              <Input
+                fluid
+                placeholder="Recovery code"
+                value={recoveryCode}
+                onChange={(val) => setRecoveryCode(val)}
+                onEnter={handleSubmit}
+                autoFocus
+              />
+            </Stack.Item>
+          )}
+          {needs2FA && (
+            <Stack.Item>
+              <Box
+                as="a"
+                color="label"
+                style={{ cursor: "pointer", fontSize: "0.917em" }}
+                onClick={() => setUseRecovery(!useRecovery)}
+              >
+                {useRecovery ? "Use authenticator code" : "Use a recovery code"}
+              </Box>
             </Stack.Item>
           )}
           {error && (

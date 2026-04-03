@@ -1,6 +1,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use serde::Deserialize;
+use uuid::Uuid;
 
 use crate::audit;
 use crate::auth::extractors::SessionUser;
@@ -167,7 +168,7 @@ pub async fn confirm_2fa(
     State(state): State<AppState>,
     user: SessionUser,
     Json(req): Json<Confirm2FARequest>,
-) -> AppResult<()> {
+) -> AppResult<Json<Confirm2FAResponse>> {
     let secret = sqlx::query_scalar::<_, Option<String>>(
         "SELECT two_factor_secret FROM users WHERE id = $1",
     )
@@ -187,6 +188,8 @@ pub async fn confirm_2fa(
         .execute(&state.pool)
         .await?;
 
+    let recovery_codes = generate_recovery_codes(&state.pool, user.user_id).await?;
+
     audit::log_action(
         &state.pool,
         Some(user.user_id),
@@ -197,7 +200,12 @@ pub async fn confirm_2fa(
     )
     .await?;
 
-    Ok(())
+    Ok(Json(Confirm2FAResponse { recovery_codes }))
+}
+
+#[derive(serde::Serialize)]
+pub struct Confirm2FAResponse {
+    pub recovery_codes: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -244,6 +252,35 @@ pub async fn disable_2fa(
     .await?;
 
     Ok(())
+}
+
+async fn generate_recovery_codes(pool: &sqlx::PgPool, user_id: Uuid) -> AppResult<Vec<String>> {
+    use rand::RngCore;
+
+    sqlx::query("DELETE FROM recovery_codes WHERE user_id = $1")
+        .bind(user_id)
+        .execute(pool)
+        .await?;
+
+    let mut codes = Vec::with_capacity(10);
+    for _ in 0..10 {
+        let mut bytes = [0u8; 5];
+        rand::thread_rng().fill_bytes(&mut bytes);
+        let raw = base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, bytes);
+        let chars: String = raw.chars().take(10).collect::<String>().to_lowercase();
+        let formatted = format!("{}-{}", &chars[..5], &chars[5..]);
+        let hash = password::hash_password(&formatted)?;
+
+        sqlx::query("INSERT INTO recovery_codes (user_id, code_hash) VALUES ($1, $2)")
+            .bind(user_id)
+            .bind(&hash)
+            .execute(pool)
+            .await?;
+
+        codes.push(formatted);
+    }
+
+    Ok(codes)
 }
 
 pub async fn link_provider(
