@@ -213,7 +213,14 @@ pub async fn authorize_handler(
 ) -> AppResult<Redirect> {
     let oauth_state = generate_oauth_state();
 
-    // TODO: store state in DB or signed cookie for validation on callback
+    sqlx::query(
+        "INSERT INTO oauth_states (state, provider, redirect_after, expires_at) VALUES ($1, $2, $3, NOW() + INTERVAL '10 minutes')",
+    )
+    .bind(&oauth_state)
+    .bind(&provider)
+    .bind(query.redirect_after.as_deref())
+    .execute(&state.pool)
+    .await?;
 
     let url = match provider.as_str() {
         "discord" => {
@@ -246,7 +253,19 @@ pub async fn callback_handler(
     Path(provider_name): Path<String>,
     Query(query): Query<CallbackQuery>,
 ) -> AppResult<Json<CallbackResponse>> {
-    // TODO: validate state token against stored value
+    let rows_affected = sqlx::query_scalar::<_, i64>(
+        "WITH deleted AS (DELETE FROM oauth_states WHERE state = $1 AND provider = $2 AND expires_at > NOW() RETURNING 1) SELECT COUNT(*) FROM deleted",
+    )
+    .bind(&query.state)
+    .bind(&provider_name)
+    .fetch_one(&state.pool)
+    .await?;
+
+    if rows_affected == 0 {
+        return Err(AppError::BadRequest(
+            "invalid or expired oauth state".to_string(),
+        ));
+    }
 
     let provider: Box<dyn OAuthProvider> = match provider_name.as_str() {
         "discord" => {
