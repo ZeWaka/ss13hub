@@ -28,6 +28,7 @@ pub fn test_app(pool: PgPool) -> Router {
         topic: Default::default(),
         background: Default::default(),
         scraper: None,
+        hcaptcha: None,
     };
 
     let state = ss13hub::build_state(pool, config);
