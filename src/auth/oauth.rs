@@ -10,6 +10,10 @@ use crate::state::AppState;
 #[async_trait::async_trait]
 pub trait OAuthProvider: Send + Sync {
     fn name(&self) -> &'static str;
+    /// User-facing display name (e.g. "BYOND" instead of "bab").
+    fn display_name(&self) -> &'static str {
+        self.name()
+    }
     fn authorize_url(&self, state: &str) -> String;
     async fn exchange_code(&self, code: &str) -> anyhow::Result<OAuthTokens>;
     async fn get_user_info(&self, access_token: &str) -> anyhow::Result<OAuthUserInfo>;
@@ -53,6 +57,10 @@ impl DiscordProvider {
 impl OAuthProvider for DiscordProvider {
     fn name(&self) -> &'static str {
         "discord"
+    }
+
+    fn display_name(&self) -> &'static str {
+        "Discord"
     }
 
     fn authorize_url(&self, state: &str) -> String {
@@ -137,6 +145,10 @@ impl BabProvider {
 impl OAuthProvider for BabProvider {
     fn name(&self) -> &'static str {
         "bab"
+    }
+
+    fn display_name(&self) -> &'static str {
+        "BYOND"
     }
 
     fn supports_registration(&self) -> bool {
@@ -346,7 +358,7 @@ pub async fn callback_handler(
         if !provider.supports_registration() {
             let msg = format!(
                 "{} cannot be used to register a new account — register with a username and password first, then link it from your account page",
-                provider.name()
+                provider.display_name()
             );
             let redirect_url = format!(
                 "{public_url}/oauth/callback?error={}",
