@@ -8,3 +8,15 @@ export interface PublicConfig {
 export async function getPublicConfig(): Promise<PublicConfig> {
   return apiFetch("/api/config");
 }
+
+const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
+  discord: "Discord",
+  bab: "BYOND",
+};
+
+export function providerDisplayName(provider: string): string {
+  return (
+    PROVIDER_DISPLAY_NAMES[provider] ??
+    provider.charAt(0).toUpperCase() + provider.slice(1)
+  );
+}

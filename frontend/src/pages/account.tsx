@@ -3,9 +3,9 @@ import { useState } from "react";
 import { createPortal } from "react-dom";
 import { Section, Stack, Box, Button, Input, LabeledList, Dimmer, Modal, NoticeBox } from "tgui-core/components";
 import { QRCodeSVG } from "qrcode.react";
-import { getProfile, changeEmail, changePassword, enable2FA, confirm2FA, disable2FA, unlinkProvider } from "../api/account";
+import { getProfile, changeEmail, changePassword, enable2FA, confirm2FA, disable2FA, unlinkProvider, getLinkAuthorizeUrl } from "../api/account";
 import { formatError } from "../api/client";
-import { getPublicConfig } from "../api/config";
+import { getPublicConfig, providerDisplayName } from "../api/config";
 
 export function AccountPage() {
   const { data: profile, isLoading, refetch } = useQuery({
@@ -83,7 +83,7 @@ function LinkedAccountsSection({ accounts, providers, onRefresh }: {
             <Stack align="center">
               <Stack.Item grow>
                 <Box bold color="label">
-                  {acc.provider.charAt(0).toUpperCase() + acc.provider.slice(1)}
+                  {providerDisplayName(acc.provider)}
                 </Box>
                 {acc.provider_username && (
                   <Box color="label">{acc.provider_username}</Box>
@@ -106,11 +106,12 @@ function LinkedAccountsSection({ accounts, providers, onRefresh }: {
         {unlinkableProviders.map((provider) => (
           <Stack.Item key={provider}>
             <Button
-              onClick={() => {
-                window.location.href = `/api/account/link/${provider}`;
+              onClick={async () => {
+                const url = await getLinkAuthorizeUrl(provider);
+                window.location.href = url;
               }}
             >
-              Link {provider.charAt(0).toUpperCase() + provider.slice(1)}
+              Link {providerDisplayName(provider)}
             </Button>
           </Stack.Item>
         ))}

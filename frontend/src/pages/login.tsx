@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Section, Stack, Box, Button, Input, NoticeBox } from "tgui-core/components";
 import { login, logout } from "../api/auth";
 import { ApiError, formatError } from "../api/client";
-import { getPublicConfig } from "../api/config";
+import { getPublicConfig, providerDisplayName } from "../api/config";
 import { useAuth } from "../hooks/useAuth";
 
 export function LoginPage() {
@@ -170,7 +170,7 @@ export function LoginPage() {
                       window.location.href = `/api/auth/oauth/${provider}/authorize`;
                     }}
                   >
-                    Login with {provider.charAt(0).toUpperCase() + provider.slice(1)}
+                    Login with {providerDisplayName(provider)}
                   </Button>
                 </Stack.Item>
               ))}

@@ -74,3 +74,10 @@ export async function disable2FA(code: string): Promise<void> {
 export async function unlinkProvider(provider: string): Promise<void> {
   return apiFetch(`/api/account/unlink/${provider}`, { method: "DELETE" });
 }
+
+export async function getLinkAuthorizeUrl(provider: string): Promise<string> {
+  const resp = await apiFetch<{ authorize_url: string }>(
+    `/api/account/link/${provider}`,
+  );
+  return resp.authorize_url;
+}

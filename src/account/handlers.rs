@@ -287,11 +287,16 @@ async fn generate_recovery_codes(pool: &sqlx::PgPool, user_id: Uuid) -> AppResul
     Ok(codes)
 }
 
+#[derive(serde::Serialize)]
+pub struct LinkProviderResponse {
+    pub authorize_url: String,
+}
+
 pub async fn link_provider(
     State(state): State<AppState>,
     user: SessionUser,
     Path(provider): Path<String>,
-) -> AppResult<axum::response::Redirect> {
+) -> AppResult<Json<LinkProviderResponse>> {
     use crate::auth::oauth::{build_authorize_url, generate_oauth_state};
 
     let oauth_state = generate_oauth_state();
@@ -305,9 +310,9 @@ pub async fn link_provider(
     .execute(&state.pool)
     .await?;
 
-    let url = build_authorize_url(&state.config, &provider, &oauth_state)?;
+    let authorize_url = build_authorize_url(&state.config, &provider, &oauth_state)?;
 
-    Ok(axum::response::Redirect::temporary(&url))
+    Ok(Json(LinkProviderResponse { authorize_url }))
 }
 
 pub async fn unlink_provider(
