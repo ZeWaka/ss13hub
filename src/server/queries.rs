@@ -16,6 +16,7 @@ pub struct ServerRow {
     pub source: String,
     pub status: Option<serde_json::Value>,
     pub last_status_update: Option<DateTime<Utc>>,
+    pub consecutive_poll_failures: i32,
 }
 
 /// Register a new server or return the existing server_id for the (address, port) pair.
@@ -33,7 +34,8 @@ pub async fn register_or_get_server(
         ON CONFLICT (address, port) DO UPDATE
             SET version = COALESCE(EXCLUDED.version, servers.version),
                 last_heartbeat = NOW(),
-                active = TRUE
+                active = TRUE,
+                consecutive_poll_failures = 0
         RETURNING id
         "#,
     )
@@ -45,11 +47,13 @@ pub async fn register_or_get_server(
     Ok(row)
 }
 
-/// Update the last_heartbeat timestamp for a server.
+/// Heartbeat from a game server: re-activate it and reset the failure
+/// counter so the topic poll loop picks it up again. Used when a server
+/// has been temporarily delisted due to heavy load.
 pub async fn mark_heartbeat(pool: &PgPool, address: IpAddr, port: i32) -> AppResult<bool> {
     let net = ipnetwork::IpNetwork::from(address);
     let result = sqlx::query(
-        "UPDATE servers SET last_heartbeat = NOW(), active = TRUE WHERE address = $1 AND port = $2",
+        "UPDATE servers SET last_heartbeat = NOW(), active = TRUE, consecutive_poll_failures = 0 WHERE address = $1 AND port = $2",
     )
     .bind(net)
     .bind(port)
@@ -58,21 +62,62 @@ pub async fn mark_heartbeat(pool: &PgPool, address: IpAddr, port: i32) -> AppRes
     Ok(result.rows_affected() > 0)
 }
 
-/// Deactivate servers that haven't sent a heartbeat within the timeout.
-pub async fn deactivate_stale_servers(pool: &PgPool, timeout_secs: i64) -> anyhow::Result<u64> {
-    let result = sqlx::query(
-        "UPDATE servers SET active = FALSE WHERE active = TRUE AND last_heartbeat < NOW() - make_interval(secs => $1)",
+/// Record a successful topic poll: reset the failure counter and refresh
+/// the liveness timestamp.
+pub async fn mark_poll_success(pool: &PgPool, server_id: Uuid) -> AppResult<()> {
+    sqlx::query(
+        "UPDATE servers SET last_heartbeat = NOW(), active = TRUE, consecutive_poll_failures = 0 WHERE id = $1",
     )
-    .bind(timeout_secs as f64)
+    .bind(server_id)
     .execute(pool)
     .await?;
-    Ok(result.rows_affected())
+    Ok(())
+}
+
+/// Record a failed topic poll. Increments the consecutive failure counter;
+/// if the counter reaches `max_misses`, the server is marked inactive.
+/// Returns `true` if the server was just deactivated by this call.
+pub async fn mark_poll_failure(
+    pool: &PgPool,
+    server_id: Uuid,
+    max_misses: i32,
+) -> AppResult<bool> {
+    let newly_inactive = sqlx::query_scalar::<_, bool>(
+        r#"
+        UPDATE servers
+        SET consecutive_poll_failures = consecutive_poll_failures + 1,
+            active = CASE
+                WHEN consecutive_poll_failures + 1 >= $2 THEN FALSE
+                ELSE active
+            END
+        WHERE id = $1
+        RETURNING (consecutive_poll_failures >= $2 AND NOT active)
+        "#,
+    )
+    .bind(server_id)
+    .bind(max_misses)
+    .fetch_optional(pool)
+    .await?
+    .unwrap_or(false);
+    Ok(newly_inactive)
 }
 
 /// Get all active servers.
 pub async fn get_active_servers(pool: &PgPool) -> AppResult<Vec<ServerRow>> {
     let servers = sqlx::query_as::<_, ServerRow>(
-        "SELECT id, address, port, version, last_heartbeat, active, source, status, last_status_update FROM servers WHERE active = TRUE",
+        "SELECT id, address, port, version, last_heartbeat, active, source, status, last_status_update, consecutive_poll_failures FROM servers WHERE active = TRUE",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(servers)
+}
+
+/// Get all active ss13lib-sourced servers eligible for topic polling.
+/// Servers marked inactive (via missed poll threshold) are excluded until
+/// they come back via a fresh handshake.
+pub async fn get_pollable_ss13lib_servers(pool: &PgPool) -> AppResult<Vec<ServerRow>> {
+    let servers = sqlx::query_as::<_, ServerRow>(
+        "SELECT id, address, port, version, last_heartbeat, active, source, status, last_status_update, consecutive_poll_failures FROM servers WHERE active = TRUE AND source = 'ss13lib'",
     )
     .fetch_all(pool)
     .await?;
@@ -82,7 +127,7 @@ pub async fn get_active_servers(pool: &PgPool) -> AppResult<Vec<ServerRow>> {
 /// Look up a server by its UUID.
 pub async fn get_server_by_id(pool: &PgPool, server_id: Uuid) -> AppResult<Option<ServerRow>> {
     let server = sqlx::query_as::<_, ServerRow>(
-        "SELECT id, address, port, version, last_heartbeat, active, source, status, last_status_update FROM servers WHERE id = $1",
+        "SELECT id, address, port, version, last_heartbeat, active, source, status, last_status_update, consecutive_poll_failures FROM servers WHERE id = $1",
     )
     .bind(server_id)
     .fetch_optional(pool)

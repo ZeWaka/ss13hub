@@ -98,6 +98,8 @@ pub struct HeartbeatQuery {
     pub port: i32,
 }
 
+/// Lightweight liveness ping from a game server. Resets the missed-poll
+/// counter and re-activates the server if it was delisted.
 pub async fn heartbeat(
     State(state): State<AppState>,
     headers: HeaderMap,

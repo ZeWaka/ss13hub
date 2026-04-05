@@ -125,6 +125,9 @@ pub struct TopicConfig {
     /// BYOND Topic query code
     #[serde(default = "default_query_code")]
     pub query_code: String,
+    /// Number of consecutive failed topic polls before a server is marked inactive
+    #[serde(default = "default_max_missed_polls")]
+    pub max_missed_polls: u32,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -132,9 +135,6 @@ pub struct BackgroundConfig {
     /// How often to run cleanup tasks (in seconds)
     #[serde(default = "default_cleanup_interval")]
     pub cleanup_interval_secs: u64,
-    /// How long before a server with no heartbeat is marked inactive (in seconds)
-    #[serde(default = "default_heartbeat_timeout")]
-    pub heartbeat_timeout_secs: u64,
     /// How many days to retain IP addresses in audit logs
     #[serde(default = "default_ip_retention_days")]
     pub ip_retention_days: u64,
@@ -180,8 +180,8 @@ fn default_query_code() -> String {
 fn default_cleanup_interval() -> u64 {
     3600
 }
-fn default_heartbeat_timeout() -> u64 {
-    120
+fn default_max_missed_polls() -> u32 {
+    3
 }
 fn default_ip_retention_days() -> u64 {
     14
@@ -234,6 +234,7 @@ impl Default for TopicConfig {
         Self {
             poll_interval_secs: default_poll_interval(),
             query_code: default_query_code(),
+            max_missed_polls: default_max_missed_polls(),
         }
     }
 }
@@ -242,7 +243,6 @@ impl Default for BackgroundConfig {
     fn default() -> Self {
         Self {
             cleanup_interval_secs: default_cleanup_interval(),
-            heartbeat_timeout_secs: default_heartbeat_timeout(),
             ip_retention_days: default_ip_retention_days(),
         }
     }
@@ -275,10 +275,7 @@ impl Config {
             env_override(&mut bab.client_secret, "SS13HUB_OAUTH__BAB__CLIENT_SECRET");
         }
         if let Some(ref mut hcaptcha) = config.hcaptcha {
-            env_override(
-                &mut hcaptcha.secret_key,
-                "SS13HUB_HCAPTCHA__SECRET_KEY",
-            );
+            env_override(&mut hcaptcha.secret_key, "SS13HUB_HCAPTCHA__SECRET_KEY");
         }
 
         Ok(config)

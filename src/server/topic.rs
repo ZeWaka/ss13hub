@@ -59,19 +59,22 @@ async fn clear_status(pool: &PgPool, server_id: Uuid) {
     }
 }
 
-/// Background task: polls all active servers on an interval.
+/// Background task: polls all active ss13lib-sourced servers on an interval,
+/// tracking consecutive failures to determine liveness. A server that misses
+/// `max_missed_polls` polls in a row is marked inactive until it re-handshakes.
 pub async fn topic_poll_loop(state: AppState) {
     let interval_secs = state.config.topic.poll_interval_secs;
     let query_code = state.config.topic.query_code.clone();
+    let max_misses = state.config.topic.max_missed_polls as i32;
     let mut interval = tokio::time::interval(Duration::from_secs(interval_secs));
 
     loop {
         interval.tick().await;
 
-        let servers = match queries::get_active_servers(&state.pool).await {
+        let servers = match queries::get_pollable_ss13lib_servers(&state.pool).await {
             Ok(s) => s,
             Err(e) => {
-                tracing::error!(error = %e, "failed to fetch active servers for topic poll");
+                tracing::error!(error = %e, "failed to fetch servers for topic poll");
                 continue;
             }
         };
@@ -82,7 +85,6 @@ pub async fn topic_poll_loop(state: AppState) {
 
         let handles: Vec<_> = servers
             .into_iter()
-            .filter(|server| server.source == "ss13lib")
             .map(|server| {
                 let pool = pool.clone();
                 let cache = cache.clone();
@@ -98,6 +100,9 @@ pub async fn topic_poll_loop(state: AppState) {
                             }
                             save_status(&pool, server_id, &status).await;
                             cache.write().await.insert(server_id, status);
+                            if let Err(e) = queries::mark_poll_success(&pool, server_id).await {
+                                tracing::error!(server_id = %server_id, error = %e, "failed to mark poll success");
+                            }
                         }
                         Err(e) => {
                             tracing::warn!(
@@ -107,6 +112,20 @@ pub async fn topic_poll_loop(state: AppState) {
                             );
                             clear_status(&pool, server_id).await;
                             cache.write().await.remove(&server_id);
+                            match queries::mark_poll_failure(&pool, server_id, max_misses).await {
+                                Ok(true) => {
+                                    tracing::info!(
+                                        server_id = %server_id,
+                                        addr = %addr,
+                                        misses = max_misses,
+                                        "server deactivated after consecutive poll failures"
+                                    );
+                                }
+                                Ok(false) => {}
+                                Err(e) => {
+                                    tracing::error!(server_id = %server_id, error = %e, "failed to mark poll failure");
+                                }
+                            }
                         }
                     }
                 })

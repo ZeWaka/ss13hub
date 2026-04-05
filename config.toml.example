@@ -34,10 +34,10 @@ redirect_uri = "http://localhost:3000/api/auth/oauth/bab/callback"
 [topic]
 poll_interval_secs = 30
 query_code = "ss13hub"
+max_missed_polls = 3
 
 [background]
 cleanup_interval_secs = 3600
-heartbeat_timeout_secs = 120
 ip_retention_days = 14
 
 # Optional: sync servers from a byond-hub-scraper instance.
