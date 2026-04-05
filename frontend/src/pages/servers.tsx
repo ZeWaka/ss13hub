@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faUsers } from "@fortawesome/free-solid-svg-icons";
-import { Stack, Box, NoticeBox, Section } from "tgui-core/components";
+import { Box, NoticeBox, Section } from "tgui-core/components";
 import { getServers, type Server } from "../api/servers";
 
 function formatDuration(seconds: number): string {

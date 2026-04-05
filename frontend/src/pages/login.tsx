@@ -125,13 +125,19 @@ export function LoginPage() {
           )}
           {needs2FA && (
             <Stack.Item>
-              <Box
-                as="a"
-                color="label"
-                style={{ cursor: "pointer" }}
-                onClick={() => setUseRecovery(!useRecovery)}
-              >
-                {useRecovery ? "Use authenticator code" : "Use a recovery code"}
+              <Box textAlign="right">
+                <Box
+                  as="a"
+                  color="hyperlink"
+                  style={{
+                    cursor: "pointer",
+                    textDecoration: "underline",
+                    fontSize: "0.9em",
+                  }}
+                  onClick={() => setUseRecovery(!useRecovery)}
+                >
+                  {useRecovery ? "Use authenticator code instead" : "Use a recovery code instead"}
+                </Box>
               </Box>
             </Stack.Item>
           )}
