@@ -94,13 +94,15 @@ export function RegisterPage() {
           </Stack.Item>
           {hcaptchaSitekey && (
             <Stack.Item>
-              <HCaptcha
-                ref={captchaRef}
-                sitekey={hcaptchaSitekey}
-                theme="dark"
-                onVerify={(token) => setCaptchaToken(token)}
-                onExpire={() => setCaptchaToken(undefined)}
-              />
+              <Box style={{ display: "flex", justifyContent: "center" }}>
+                <HCaptcha
+                  ref={captchaRef}
+                  sitekey={hcaptchaSitekey}
+                  theme="dark"
+                  onVerify={(token) => setCaptchaToken(token)}
+                  onExpire={() => setCaptchaToken(undefined)}
+                />
+              </Box>
             </Stack.Item>
           )}
           {error && (
