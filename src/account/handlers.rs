@@ -100,10 +100,15 @@ pub async fn change_password(
         )));
     }
 
-    let hash = sqlx::query_scalar::<_, String>("SELECT password_hash FROM users WHERE id = $1")
-        .bind(user.user_id)
-        .fetch_one(&state.pool)
-        .await?;
+    let hash = sqlx::query_scalar::<_, Option<String>>(
+        "SELECT password_hash FROM users WHERE id = $1",
+    )
+    .bind(user.user_id)
+    .fetch_one(&state.pool)
+    .await?
+    .ok_or(AppError::BadRequest(
+        "no password set on this account — use password reset to set one".into(),
+    ))?;
 
     if !password::verify_password(&req.current_password, &hash) {
         return Err(AppError::Unauthorized);

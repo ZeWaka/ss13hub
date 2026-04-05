@@ -28,4 +28,8 @@ pub fn router() -> Router<AppState> {
             "/api/auth/oauth/{provider}/callback",
             get(oauth::callback_handler),
         )
+        .route(
+            "/api/auth/oauth/exchange",
+            post(oauth::exchange_code_handler),
+        )
 }

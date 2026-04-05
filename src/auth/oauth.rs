@@ -13,6 +13,10 @@ pub trait OAuthProvider: Send + Sync {
     fn authorize_url(&self, state: &str) -> String;
     async fn exchange_code(&self, code: &str) -> anyhow::Result<OAuthTokens>;
     async fn get_user_info(&self, access_token: &str) -> anyhow::Result<OAuthUserInfo>;
+
+    fn supports_registration(&self) -> bool {
+        true
+    }
 }
 
 pub struct OAuthTokens {
@@ -135,6 +139,10 @@ impl OAuthProvider for BabProvider {
         "bab"
     }
 
+    fn supports_registration(&self) -> bool {
+        false
+    }
+
     fn authorize_url(&self, state: &str) -> String {
         format!(
             "{}/auth/authorize?client_id={}&redirect_uri={}&response_type=code&scope=openid&state={}",
@@ -237,7 +245,7 @@ pub async fn callback_handler(
     State(state): State<AppState>,
     Path(provider_name): Path<String>,
     Query(query): Query<CallbackQuery>,
-) -> AppResult<Json<CallbackResponse>> {
+) -> AppResult<Redirect> {
     let oauth_row = sqlx::query_as::<_, OAuthStateRow>(
         "DELETE FROM oauth_states WHERE state = $1 AND provider = $2 AND expires_at > NOW() RETURNING link_user_id",
     )
@@ -259,6 +267,9 @@ pub async fn callback_handler(
         .await
         .map_err(|e| AppError::BadRequest(format!("failed to get user info: {e}")))?;
 
+    let public_url = &state.config.server.public_url;
+
+    // Link flow: authenticated user is linking a new external account
     if let Some(link_user_id) = oauth_row.link_user_id {
         let existing = sqlx::query_scalar::<_, Uuid>(
             "SELECT user_id FROM external_accounts WHERE provider = $1 AND provider_user_id = $2",
@@ -269,12 +280,16 @@ pub async fn callback_handler(
         .await?;
 
         if let Some(other_user_id) = existing {
-            if other_user_id == link_user_id {
-                return Err(AppError::Conflict("this account is already linked".into()));
-            }
-            return Err(AppError::Conflict(
-                "this external account is already linked to another user".into(),
-            ));
+            let msg = if other_user_id == link_user_id {
+                "this account is already linked"
+            } else {
+                "this external account is already linked to another user"
+            };
+            let redirect_url = format!(
+                "{public_url}/oauth/callback?error={}",
+                urlencoding::encode(msg)
+            );
+            return Ok(Redirect::temporary(&redirect_url));
         }
 
         crate::account::queries::link_external_account(
@@ -299,27 +314,11 @@ pub async fn callback_handler(
         )
         .await?;
 
-        let (token, expire_time) = super::session::create_session(
-            &state.pool,
-            link_user_id,
-            state.config.auth.session_lifetime_days,
-        )
-        .await?;
-
-        let username = sqlx::query_scalar::<_, String>("SELECT username FROM users WHERE id = $1")
-            .bind(link_user_id)
-            .fetch_one(&state.pool)
-            .await?;
-
-        return Ok(Json(CallbackResponse {
-            token,
-            expire_time,
-            user_id: link_user_id,
-            username,
-            linked: true,
-        }));
+        let redirect_url = format!("{public_url}/oauth/callback?linked=true");
+        return Ok(Redirect::temporary(&redirect_url));
     }
 
+    // Login flow: look up existing linked account
     let existing = sqlx::query_scalar::<_, Uuid>(
         "SELECT user_id FROM external_accounts WHERE provider = $1 AND provider_user_id = $2",
     )
@@ -329,46 +328,173 @@ pub async fn callback_handler(
     .await?;
 
     if let Some(user_id) = existing {
-        let (token, expire_time) = super::session::create_session(
+        let code = generate_oauth_state();
+        sqlx::query(
+            "INSERT INTO oauth_states (state, provider, link_user_id, expires_at) VALUES ($1, 'login_code', $2, NOW() + INTERVAL '2 minutes')",
+        )
+        .bind(&code)
+        .bind(user_id)
+        .execute(&state.pool)
+        .await?;
+
+        let redirect_url = format!(
+            "{public_url}/oauth/callback?code={}",
+            urlencoding::encode(&code)
+        );
+        Ok(Redirect::temporary(&redirect_url))
+    } else {
+        if !provider.supports_registration() {
+            let msg = format!(
+                "{} cannot be used to register a new account — register with a username and password first, then link it from your account page",
+                provider.name()
+            );
+            let redirect_url = format!(
+                "{public_url}/oauth/callback?error={}",
+                urlencoding::encode(&msg)
+            );
+            return Ok(Redirect::temporary(&redirect_url));
+        }
+
+        let email = user_info.email.as_deref().ok_or_else(|| {
+            AppError::BadRequest("email scope is required to register via OAuth".into())
+        })?;
+
+        let base_username = user_info
+            .username
+            .as_deref()
+            .unwrap_or("user")
+            .chars()
+            .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
+            .collect::<String>();
+        let base_username = if base_username.len() < 3 {
+            "user".to_string()
+        } else {
+            base_username
+        };
+
+        let user_id = register_oauth_user(&state.pool, &base_username, email).await?;
+
+        crate::account::queries::link_external_account(
             &state.pool,
             user_id,
-            state.config.auth.session_lifetime_days,
+            provider.name(),
+            &user_info.provider_user_id,
+            user_info.username.as_deref(),
         )
         .await?;
 
-        let username = sqlx::query_scalar::<_, String>("SELECT username FROM users WHERE id = $1")
-            .bind(user_id)
-            .fetch_one(&state.pool)
-            .await?;
+        crate::audit::log_action(
+            &state.pool,
+            Some(user_id),
+            Some(user_id),
+            crate::audit::AuditAction::Created,
+            serde_json::json!({
+                "via": provider.name(),
+                "provider_user_id": user_info.provider_user_id,
+            }),
+            None,
+        )
+        .await?;
 
-        Ok(Json(CallbackResponse {
-            token,
-            expire_time,
-            user_id,
-            username,
-            linked: false,
-        }))
-    } else {
-        Err(AppError::BadRequest(format!(
-            "no account linked for {} user {}. Use the account link endpoint while authenticated.",
-            provider.name(),
-            user_info.provider_user_id
-        )))
+        let code = generate_oauth_state();
+        sqlx::query(
+            "INSERT INTO oauth_states (state, provider, link_user_id, expires_at) VALUES ($1, 'login_code', $2, NOW() + INTERVAL '2 minutes')",
+        )
+        .bind(&code)
+        .bind(user_id)
+        .execute(&state.pool)
+        .await?;
+
+        let redirect_url = format!(
+            "{public_url}/oauth/callback?code={}",
+            urlencoding::encode(&code)
+        );
+        Ok(Redirect::temporary(&redirect_url))
     }
+}
+
+/// Create a user account from OAuth info (no password).
+/// Handles username conflicts by appending a numeric suffix.
+async fn register_oauth_user(
+    pool: &sqlx::PgPool,
+    base_username: &str,
+    email: &str,
+) -> AppResult<Uuid> {
+    let mut username = base_username.to_string();
+    for attempt in 0..100 {
+        if attempt > 0 {
+            username = format!("{base_username}{attempt}");
+        }
+
+        let result = sqlx::query_scalar::<_, Uuid>(
+            "INSERT INTO users (username, email, email_confirmed) VALUES ($1, $2, TRUE) RETURNING id",
+        )
+        .bind(&username)
+        .bind(email)
+        .fetch_one(pool)
+        .await;
+
+        match result {
+            Ok(id) => return Ok(id),
+            Err(sqlx::Error::Database(ref e)) if e.is_unique_violation() => continue,
+            Err(e) => return Err(AppError::Sqlx(e)),
+        }
+    }
+
+    Err(AppError::Conflict(
+        "could not generate a unique username".into(),
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct ExchangeCodeRequest {
+    pub code: String,
+}
+
+#[derive(serde::Serialize)]
+pub struct ExchangeCodeResponse {
+    pub token: String,
+    pub expire_time: chrono::DateTime<chrono::Utc>,
+    pub user_id: Uuid,
+    pub username: String,
+}
+
+pub async fn exchange_code_handler(
+    State(state): State<AppState>,
+    axum::Json(req): axum::Json<ExchangeCodeRequest>,
+) -> AppResult<axum::Json<ExchangeCodeResponse>> {
+    let user_id = sqlx::query_scalar::<_, Option<Uuid>>(
+        "WITH deleted AS (DELETE FROM oauth_states WHERE state = $1 AND provider = 'login_code' AND expires_at > NOW() RETURNING link_user_id) SELECT link_user_id FROM deleted",
+    )
+    .bind(&req.code)
+    .fetch_optional(&state.pool)
+    .await?
+    .flatten()
+    .ok_or_else(|| AppError::BadRequest("invalid or expired code".into()))?;
+
+    let (token, expire_time) = super::session::create_session(
+        &state.pool,
+        user_id,
+        state.config.auth.session_lifetime_days,
+    )
+    .await?;
+
+    let username = sqlx::query_scalar::<_, String>("SELECT username FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_one(&state.pool)
+        .await?;
+
+    Ok(axum::Json(ExchangeCodeResponse {
+        token,
+        expire_time,
+        user_id,
+        username,
+    }))
 }
 
 #[derive(sqlx::FromRow)]
 struct OAuthStateRow {
     link_user_id: Option<Uuid>,
-}
-
-#[derive(serde::Serialize)]
-pub struct CallbackResponse {
-    pub token: String,
-    pub expire_time: chrono::DateTime<chrono::Utc>,
-    pub user_id: Uuid,
-    pub username: String,
-    pub linked: bool,
 }
 
 pub fn build_authorize_url(
@@ -412,5 +538,3 @@ pub fn generate_oauth_state() -> String {
     rand::thread_rng().fill_bytes(&mut bytes);
     base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, bytes)
 }
-
-use axum::Json;

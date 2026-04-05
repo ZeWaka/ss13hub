@@ -1,8 +1,10 @@
-import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
+import { useState } from "react";
 import { Section, Stack, Box, Button, Input, NoticeBox } from "tgui-core/components";
 import { login, logout } from "../api/auth";
 import { ApiError, formatError } from "../api/client";
+import { getPublicConfig } from "../api/config";
 import { useAuth } from "../hooks/useAuth";
 
 export function LoginPage() {
@@ -17,9 +19,15 @@ export function LoginPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
+  const { data: config } = useQuery({
+    queryKey: ["publicConfig"],
+    queryFn: async () => (await getPublicConfig()),
+    staleTime: Infinity,
+  });
+
   if (user) {
     return (
-      <Box width="25em" style={{ margin: "2em auto" }}>
+      <Box width="28em" style={{ margin: "2em auto" }}>
         <Section title="Logged In">
           <Stack vertical>
             <Stack.Item>
@@ -66,7 +74,7 @@ export function LoginPage() {
   };
 
   return (
-    <Box width="25em" style={{ margin: "2em auto" }}>
+    <Box width="28em" style={{ margin: "2em auto" }}>
       <Section title="Login">
         <Stack vertical>
           <Stack.Item>
@@ -149,6 +157,25 @@ export function LoginPage() {
               Forgot password?
             </Link>
           </Stack.Item>
+          {config?.oauth_providers && config.oauth_providers.length > 0 && (
+            <>
+              <Stack.Item>
+                <Box color="label" textAlign="center" mt={0.5}>or</Box>
+              </Stack.Item>
+              {config.oauth_providers.map((provider) => (
+                <Stack.Item key={provider}>
+                  <Button
+                    fluid
+                    onClick={() => {
+                      window.location.href = `/api/auth/oauth/${provider}/authorize`;
+                    }}
+                  >
+                    Login with {provider.charAt(0).toUpperCase() + provider.slice(1)}
+                  </Button>
+                </Stack.Item>
+              ))}
+            </>
+          )}
         </Stack>
       </Section>
     </Box>

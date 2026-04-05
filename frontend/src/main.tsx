@@ -27,6 +27,7 @@ import { AdminUserDetailPage } from "./pages/admin/user-detail";
 import { ConfirmEmailPage } from "./pages/confirm-email";
 import { ResetPasswordPage } from "./pages/reset-password";
 import { ForgotPasswordPage } from "./pages/forgot-password";
+import { OAuthCallbackPage } from "./pages/oauth-callback";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -45,7 +46,7 @@ function AppShell() {
   const currentPath = matches[matches.length - 1]?.pathname ?? "/servers";
   const isAuthPage = currentPath === "/login" || currentPath === "/register"
     || currentPath === "/confirm-email" || currentPath === "/reset-password"
-    || currentPath === "/forgot-password";
+    || currentPath === "/forgot-password" || currentPath === "/oauth/callback";
 
   const handleLogout = async () => {
     await logout();
@@ -236,6 +237,20 @@ const confirmEmailRoute = createRoute({
   },
 });
 
+const oauthCallbackRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/oauth/callback",
+  validateSearch: (search: Record<string, unknown>) => ({
+    code: (search.code as string) ?? undefined,
+    linked: (search.linked as string) ?? undefined,
+    error: (search.error as string) ?? undefined,
+  }),
+  component: () => {
+    const { code, linked, error } = oauthCallbackRoute.useSearch();
+    return <OAuthCallbackPage code={code} linked={linked} error={error} />;
+  },
+});
+
 const resetPasswordRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/reset-password",
@@ -257,6 +272,7 @@ const routeTree = rootRoute.addChildren([
   forgotPasswordRoute,
   confirmEmailRoute,
   resetPasswordRoute,
+  oauthCallbackRoute,
   adminUsersRoute,
   adminUserDetailRoute,
   adminAuditLogsRoute,

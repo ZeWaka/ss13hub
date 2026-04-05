@@ -164,7 +164,10 @@ pub async fn login(
         return Err(AppError::Forbidden);
     }
 
-    if !password::verify_password(&req.password, &user.password_hash) {
+    let password_hash = user.password_hash.as_deref().ok_or(AppError::BadRequest(
+        "this account has no password — log in via an external provider, or use password reset to set one".into(),
+    ))?;
+    if !password::verify_password(&req.password, password_hash) {
         return Err(AppError::Unauthorized);
     }
 
@@ -511,7 +514,7 @@ struct UserAuthRow {
     username: String,
     #[allow(dead_code)]
     email: String,
-    password_hash: String,
+    password_hash: Option<String>,
     email_confirmed: bool,
     two_factor_enabled: bool,
     two_factor_secret: Option<String>,

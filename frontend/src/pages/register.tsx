@@ -44,7 +44,7 @@ export function RegisterPage() {
 
   if (success) {
     return (
-      <Box width="25em" style={{ margin: "2em auto" }}>
+      <Box width="28em" style={{ margin: "2em auto" }}>
         <Section title="Registration Successful">
           <Stack vertical>
             <Stack.Item>
@@ -62,7 +62,7 @@ export function RegisterPage() {
   }
 
   return (
-    <Box width="25em" style={{ margin: "2em auto" }}>
+    <Box width="28em" style={{ margin: "2em auto" }}>
       <Section title="Register">
         <Stack vertical>
           <Stack.Item>

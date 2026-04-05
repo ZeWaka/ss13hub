@@ -37,8 +37,17 @@ pub fn build_router(state: AppState) -> Router {
 }
 
 async fn public_config(State(state): State<AppState>) -> Json<serde_json::Value> {
+    let mut providers = Vec::new();
+    if state.config.oauth.discord.is_some() {
+        providers.push("discord");
+    }
+    if state.config.oauth.bab.is_some() {
+        providers.push("bab");
+    }
+
     Json(serde_json::json!({
         "hcaptcha_sitekey": state.config.hcaptcha.as_ref().map(|c| &c.site_key),
+        "oauth_providers": providers,
     }))
 }
 

@@ -5,11 +5,18 @@ import { Section, Stack, Box, Button, Input, LabeledList, Dimmer, Modal, NoticeB
 import { QRCodeSVG } from "qrcode.react";
 import { getProfile, changeEmail, changePassword, enable2FA, confirm2FA, disable2FA, unlinkProvider } from "../api/account";
 import { formatError } from "../api/client";
+import { getPublicConfig } from "../api/config";
 
 export function AccountPage() {
   const { data: profile, isLoading, refetch } = useQuery({
     queryKey: ["account", "profile"],
     queryFn: getProfile,
+  });
+
+  const { data: config } = useQuery({
+    queryKey: ["publicConfig"],
+    queryFn: getPublicConfig,
+    staleTime: Infinity,
   });
 
   if (isLoading) return <Box color="label">Loading...</Box>;
@@ -40,37 +47,11 @@ export function AccountPage() {
       </Stack.Item>
 
       <Stack.Item>
-        <Section title="Linked Accounts">
-          {profile.external_accounts.length === 0 ? (
-            <Box color="label">No linked accounts</Box>
-          ) : (
-            <Stack vertical>
-              {profile.external_accounts.map((acc) => (
-                <Stack.Item key={acc.provider}>
-                  <Stack align="center">
-                    <Stack.Item grow>
-                      <Box bold color="label">{acc.provider}</Box>
-                      {acc.provider_username && (
-                        <Box color="label">{acc.provider_username}</Box>
-                      )}
-                    </Stack.Item>
-                    <Stack.Item>
-                      <Button
-                        color="bad"
-                        onClick={async () => {
-                          await unlinkProvider(acc.provider);
-                          refetch();
-                        }}
-                      >
-                        Unlink
-                      </Button>
-                    </Stack.Item>
-                  </Stack>
-                </Stack.Item>
-              ))}
-            </Stack>
-          )}
-        </Section>
+        <LinkedAccountsSection
+          accounts={profile.external_accounts}
+          providers={config?.oauth_providers ?? []}
+          onRefresh={() => refetch()}
+        />
       </Stack.Item>
 
       <Stack.Item>
@@ -83,6 +64,63 @@ export function AccountPage() {
         <TwoFactorSection enabled={profile.user.two_factor_enabled} onSuccess={() => refetch()} />
       </Stack.Item>
     </Stack>
+  );
+}
+
+function LinkedAccountsSection({ accounts, providers, onRefresh }: {
+  accounts: { provider: string; provider_user_id: string; provider_username?: string }[];
+  providers: string[];
+  onRefresh: () => void;
+}) {
+  const linkedProviders = new Set(accounts.map((a) => a.provider));
+  const unlinkableProviders = providers.filter((p) => !linkedProviders.has(p));
+
+  return (
+    <Section title="Linked Accounts">
+      <Stack vertical>
+        {accounts.map((acc) => (
+          <Stack.Item key={acc.provider}>
+            <Stack align="center">
+              <Stack.Item grow>
+                <Box bold color="label">
+                  {acc.provider.charAt(0).toUpperCase() + acc.provider.slice(1)}
+                </Box>
+                {acc.provider_username && (
+                  <Box color="label">{acc.provider_username}</Box>
+                )}
+              </Stack.Item>
+              <Stack.Item>
+                <Button
+                  color="bad"
+                  onClick={async () => {
+                    await unlinkProvider(acc.provider);
+                    onRefresh();
+                  }}
+                >
+                  Unlink
+                </Button>
+              </Stack.Item>
+            </Stack>
+          </Stack.Item>
+        ))}
+        {unlinkableProviders.map((provider) => (
+          <Stack.Item key={provider}>
+            <Button
+              onClick={() => {
+                window.location.href = `/api/account/link/${provider}`;
+              }}
+            >
+              Link {provider.charAt(0).toUpperCase() + provider.slice(1)}
+            </Button>
+          </Stack.Item>
+        ))}
+        {accounts.length === 0 && unlinkableProviders.length === 0 && (
+          <Stack.Item>
+            <Box color="label">No linked accounts</Box>
+          </Stack.Item>
+        )}
+      </Stack>
+    </Section>
   );
 }
 
