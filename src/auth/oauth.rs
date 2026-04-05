@@ -359,20 +359,33 @@ pub async fn callback_handler(
             AppError::BadRequest("email scope is required to register via OAuth".into())
         })?;
 
-        let base_username = user_info
-            .username
-            .as_deref()
-            .unwrap_or("user")
-            .chars()
-            .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
-            .collect::<String>();
-        let base_username = if base_username.len() < 3 {
-            "user".to_string()
-        } else {
-            base_username
-        };
+        // If a user with this email already exists, auto-link to it (email is
+        // verified by the OAuth provider).
+        let existing_by_email =
+            sqlx::query_scalar::<_, Uuid>("SELECT id FROM users WHERE email = $1")
+                .bind(email)
+                .fetch_optional(&state.pool)
+                .await?;
 
-        let user_id = register_oauth_user(&state.pool, &base_username, email).await?;
+        let (user_id, was_created) = if let Some(id) = existing_by_email {
+            (id, false)
+        } else {
+            let base_username = user_info
+                .username
+                .as_deref()
+                .unwrap_or("user")
+                .chars()
+                .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
+                .collect::<String>();
+            let base_username = if base_username.len() < 3 {
+                "user".to_string()
+            } else {
+                base_username
+            };
+
+            let id = register_oauth_user(&state.pool, &base_username, email).await?;
+            (id, true)
+        };
 
         crate::account::queries::link_external_account(
             &state.pool,
@@ -387,10 +400,15 @@ pub async fn callback_handler(
             &state.pool,
             Some(user_id),
             Some(user_id),
-            crate::audit::AuditAction::Created,
+            if was_created {
+                crate::audit::AuditAction::Created
+            } else {
+                crate::audit::AuditAction::ExternalAccountLinked
+            },
             serde_json::json!({
                 "via": provider.name(),
                 "provider_user_id": user_info.provider_user_id,
+                "auto_linked_by_email": !was_created,
             }),
             None,
         )
@@ -436,7 +454,12 @@ async fn register_oauth_user(
 
         match result {
             Ok(id) => return Ok(id),
-            Err(sqlx::Error::Database(ref e)) if e.is_unique_violation() => continue,
+            Err(sqlx::Error::Database(ref e))
+                if e.is_unique_violation()
+                    && e.constraint() == Some("users_username_key") =>
+            {
+                continue
+            }
             Err(e) => return Err(AppError::Sqlx(e)),
         }
     }
