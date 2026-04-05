@@ -82,6 +82,7 @@ pub async fn topic_poll_loop(state: AppState) {
 
         let handles: Vec<_> = servers
             .into_iter()
+            .filter(|server| server.source == "ss13lib")
             .map(|server| {
                 let pool = pool.clone();
                 let cache = cache.clone();

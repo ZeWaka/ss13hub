@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faUsers } from "@fortawesome/free-solid-svg-icons";
-import { Stack, Box, NoticeBox } from "tgui-core/components";
+import { Stack, Box, NoticeBox, Section } from "tgui-core/components";
 import { getServers, type Server } from "../api/servers";
 
 function formatDuration(seconds: number): string {
@@ -86,33 +86,27 @@ export function ServersPage() {
     refetchInterval: 20_000,
   });
 
+  const sortedServers = servers
+    ? [...servers].sort((a, b) => b.status.pop - a.status.pop)
+    : undefined;
   const totalPlayers = servers?.reduce((sum, s) => sum + s.status.pop, 0) ?? 0;
 
+  const title = servers
+    ? `Servers (${servers.length}) \u00b7 ${totalPlayers} player${totalPlayers === 1 ? "" : "s"}`
+    : "Servers";
+
   return (
-    <Stack vertical fill>
-      {servers && (
-        <Stack.Item>
-          <Box p={0.5}>
-            <span style={{ fontWeight: "bold" }}>Servers</span>{" "}
-            <span style={{ fontWeight: "bold" }}>{servers.length}</span>
-            <span style={{ margin: "0 0.75em" }} />
-            <span style={{ fontWeight: "bold" }}>Players</span>{" "}
-            <span style={{ fontWeight: "bold" }}>{totalPlayers}</span>
-          </Box>
-        </Stack.Item>
-      )}
-      <Stack.Item grow>
-        <div className="ServerList">
-          {isLoading && <Box color="label" p={1}>Loading servers...</Box>}
-          {error && <NoticeBox danger>Failed to load servers</NoticeBox>}
-          {servers && servers.length === 0 && (
-            <Box color="label" p={1}>No servers online</Box>
-          )}
-          {servers?.map((server) => (
-            <ServerItem key={server.address} server={server} />
-          ))}
-        </div>
-      </Stack.Item>
-    </Stack>
+    <Section title={title}>
+      <div className="ServerList">
+        {isLoading && <Box color="label" p={1}>Loading servers...</Box>}
+        {error && <NoticeBox danger>Failed to load servers</NoticeBox>}
+        {servers && servers.length === 0 && (
+          <Box color="label" p={1}>No servers online</Box>
+        )}
+        {sortedServers?.map((server) => (
+          <ServerItem key={server.address} server={server} />
+        ))}
+      </div>
+    </Section>
   );
 }

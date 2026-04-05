@@ -5,6 +5,7 @@ import { Section, Stack, Box, Button, Input, NoticeBox } from "tgui-core/compone
 import { login, logout } from "../api/auth";
 import { ApiError, formatError } from "../api/client";
 import { getPublicConfig, providerDisplayName } from "../api/config";
+import { ProviderIcon } from "../components/ProviderIcon";
 import { useAuth } from "../hooks/useAuth";
 
 export function LoginPage() {
@@ -27,7 +28,7 @@ export function LoginPage() {
 
   if (user) {
     return (
-      <Box width="28em" style={{ margin: "2em auto" }}>
+      <Box className="AuthBox">
         <Section title="Logged In">
           <Stack vertical>
             <Stack.Item>
@@ -74,7 +75,7 @@ export function LoginPage() {
   };
 
   return (
-    <Box width="28em" style={{ margin: "2em auto" }}>
+    <Box className="AuthBox">
       <Section title="Login">
         <Stack vertical>
           <Stack.Item>
@@ -127,7 +128,7 @@ export function LoginPage() {
               <Box
                 as="a"
                 color="label"
-                style={{ cursor: "pointer", fontSize: "0.917em" }}
+                style={{ cursor: "pointer" }}
                 onClick={() => setUseRecovery(!useRecovery)}
               >
                 {useRecovery ? "Use authenticator code" : "Use a recovery code"}
@@ -145,17 +146,18 @@ export function LoginPage() {
             </Button>
           </Stack.Item>
           <Stack.Item>
-            <Box color="label">
-              Don't have an account?{" "}
-              <Link to="/register" style={{ color: "var(--color-hyperlink)" }}>
-                Register
-              </Link>
-            </Box>
-          </Stack.Item>
-          <Stack.Item>
-            <Link to="/forgot-password" style={{ color: "var(--color-hyperlink)", fontSize: "0.917em" }}>
-              Forgot password?
-            </Link>
+            <Stack>
+              <Stack.Item grow>
+                <Link to="/register" style={{ textDecoration: "none", display: "block" }}>
+                  <Button fluid className="Button--secondary">Create an account</Button>
+                </Link>
+              </Stack.Item>
+              <Stack.Item grow>
+                <Link to="/forgot-password" style={{ textDecoration: "none", display: "block" }}>
+                  <Button fluid className="Button--secondary">Forgot password</Button>
+                </Link>
+              </Stack.Item>
+            </Stack>
           </Stack.Item>
           {config?.oauth_providers && config.oauth_providers.length > 0 && (
             <>
@@ -170,7 +172,7 @@ export function LoginPage() {
                       window.location.href = `/api/auth/oauth/${provider}/authorize`;
                     }}
                   >
-                    Login with {providerDisplayName(provider)}
+                    <ProviderIcon provider={provider} /> Login with {providerDisplayName(provider)}
                   </Button>
                 </Stack.Item>
               ))}

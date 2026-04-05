@@ -56,13 +56,14 @@ function AppShell() {
 
   return (
     <div className="Window">
-      <div className="Window__titlebar">
-        <Link to="/servers" className="Window__titlebar__title">
-          <img src="/ss13.png" alt="" className="Window__titlebar__icon" />
-          SS13 Hub
-        </Link>
-      </div>
-      {!isAuthPage && user && (
+      <div className="Window__header">
+        <div className="Window__titlebar">
+          <Link to="/servers" className="Window__titlebar__title">
+            <img src="/ss13.png" alt="" className="Window__titlebar__icon" />
+            SS13 Hub
+          </Link>
+        </div>
+        {!isAuthPage && user && (
         <Tabs>
           <Link to="/servers" style={{ textDecoration: "none" }}>
             <Tabs.Tab selected={currentPath === "/servers"}>
@@ -96,7 +97,8 @@ function AppShell() {
             </>
           )}
         </Tabs>
-      )}
+        )}
+      </div>
       <div className="Window__content">
         <Outlet />
       </div>

@@ -6,6 +6,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { getProfile, changeEmail, changePassword, enable2FA, confirm2FA, disable2FA, unlinkProvider, getLinkAuthorizeUrl } from "../api/account";
 import { formatError } from "../api/client";
 import { getPublicConfig, providerDisplayName } from "../api/config";
+import { ProviderIcon } from "../components/ProviderIcon";
 
 export function AccountPage() {
   const { data: profile, isLoading, refetch } = useQuery({
@@ -83,7 +84,7 @@ function LinkedAccountsSection({ accounts, providers, onRefresh }: {
             <Stack align="center">
               <Stack.Item grow>
                 <Box bold color="label">
-                  {providerDisplayName(acc.provider)}
+                  <ProviderIcon provider={acc.provider} /> {providerDisplayName(acc.provider)}
                 </Box>
                 {acc.provider_username && (
                   <Box color="label">{acc.provider_username}</Box>
@@ -111,7 +112,7 @@ function LinkedAccountsSection({ accounts, providers, onRefresh }: {
                 window.location.href = url;
               }}
             >
-              Link {providerDisplayName(provider)}
+              <ProviderIcon provider={provider} /> Link {providerDisplayName(provider)}
             </Button>
           </Stack.Item>
         ))}
@@ -395,7 +396,7 @@ function TwoFactorSection({ enabled, onSuccess }: { enabled: boolean; onSuccess:
                     </Stack.Item>
                   )}
                   <Stack.Item>
-                    <Box color="label" fontSize="0.917em">Or enter this secret manually:</Box>
+                    <Box color="label">Or enter this secret manually:</Box>
                     <Box
                       backgroundColor="rgba(0,0,0,0.5)"
                       p={0.5}

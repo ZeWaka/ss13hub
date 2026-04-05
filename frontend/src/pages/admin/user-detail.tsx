@@ -23,7 +23,7 @@ export function AdminUserDetailPage({ userId }: { userId: string }) {
   return (
     <Stack vertical>
       <Stack.Item>
-        <Link to="/admin/users" style={{ color: "var(--color-hyperlink)", fontSize: "0.917em" }}>
+        <Link to="/admin/users" style={{ color: "var(--color-hyperlink)" }}>
           &larr; Back to Users
         </Link>
       </Stack.Item>

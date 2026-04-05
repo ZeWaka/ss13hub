@@ -3,15 +3,18 @@
 
 // Override tgui-core variables to match the SS13 Launcher's TGUI theme
 :root {
+  // Base font size — bumps every em-scaled value (inputs, buttons, padding)
+  font-size: 15px;
   // Primary — the launcher's blue-grey
   --color-primary: #466086;
   --color-base: #282828;
   --color-base-start: #2e2e2e;
   --color-base-end: #222222;
-  --color-section: rgba(0, 0, 0, 0.33);
+  // Elevated surfaces sit slightly lighter than the page background
+  --color-section: #242424;
   --color-text: rgba(255, 255, 255, 0.9);
   --color-text-translucent: rgba(255, 255, 255, 0.5);
-  --color-border: rgba(255, 255, 255, 0.1);
+  --color-border: rgba(255, 255, 255, 0.08);
 
   // Button overrides
   --button-background-default: #466086;
@@ -35,6 +38,11 @@
   // Font
   --font-family: Verdana, Geneva, sans-serif;
 
+  // Larger, touch-friendly inputs and buttons
+  --button-height: 2.5em;
+  --input-padding-y: 0.55em;
+  --input-padding-x: 0.75em;
+
   // Progress bar
   --progress-bar-background: hsla(0, 0%, 0%, 0.5);
   --progress-bar-fill: #466086;
@@ -42,44 +50,47 @@
 
 html,
 body {
-  height: 100%;
+  min-height: 100%;
   margin: 0;
-  background: #0d0d0d;
+  background: #191919;
 }
 
 #root {
-  height: 100%;
+  min-height: 100%;
   display: flex;
-  align-items: center;
   justify-content: center;
 }
 
-// Centered TGUI-style window
 .Window {
-  width: 80em;
-  max-width: 95vw;
-  height: 50em;
-  max-height: 90vh;
+  width: 100%;
+  max-width: 80em;
+  height: 100vh;
   display: flex;
   flex-direction: column;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 1.5em 1em;
+  box-sizing: border-box;
+  gap: 1em;
+}
+
+.Window__header {
+  background-color: #242424;
+  border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 4px;
   overflow: hidden;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
-  background: #282828;
+  flex-shrink: 0;
 }
 
 .Window__titlebar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 12px;
-  height: 41px;
-  background-color: #363636;
-  border-bottom: 1px solid #171717;
-  box-shadow: 0 2px 2px rgba(0, 0, 0, 0.1);
+  padding: 12px 16px;
   user-select: none;
-  flex-shrink: 0;
+}
+
+// When followed by tabs, add a subtle divider
+.Window__header .Window__titlebar + .Tabs {
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .Window__titlebar__title {
@@ -109,17 +120,19 @@ body {
 
 .Window__content {
   flex: 1;
+  min-height: 0;
   overflow: auto;
-  padding: 0.5em;
-  background: #282828;
+  background: transparent;
 }
 
 .Window__footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 12px;
-  background-color: rgba(0, 0, 0, 0.33);
+  padding: 12px 16px;
+  background-color: #242424;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 4px;
   flex-shrink: 0;
 }
 
@@ -159,7 +172,6 @@ body {
   font-size: 11px;
 }
 
-// Server list
 .ServerList {
   display: flex;
   flex-direction: column;
@@ -234,7 +246,6 @@ body {
   justify-content: flex-end;
 }
 
-// Tag badge
 .Tag {
   display: inline-block;
   padding: 2px 6px;
@@ -249,6 +260,29 @@ body {
   color: #466086;
 }
 
+.Input {
+  padding: var(--input-padding-y) var(--input-padding-x);
+}
+
+.Section {
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.Tabs {
+  background-color: #242424;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 4px;
+  padding: 4px;
+}
+
+// When nested inside the header group, the wrapper already provides surface/border
+.Window__header .Tabs {
+  background-color: transparent;
+  border: none;
+  border-radius: 0;
+}
+
 // Native password input styled like tgui-core Input
 .PasswordInput {
   font-size: 1em;
@@ -257,9 +291,10 @@ body {
   border: var(--border-thickness-tiny) solid var(--input-border-color);
   color: var(--input-color);
   font-family: var(--input-font-family);
-  padding: var(--space-xxs) var(--space-sm);
+  padding: var(--input-padding-y) var(--input-padding-x);
   width: 100%;
   outline: none;
+  box-sizing: border-box;
 
   &:focus-within {
     border-color: var(--input-border-color-focus);
@@ -271,14 +306,77 @@ body {
   }
 }
 
-// Pagination buttons row
+.AuthBox {
+  width: 100%;
+  max-width: 28em;
+  margin: 2em auto;
+}
+
+// Fluid buttons should center their content
+.Button--fluid {
+  text-align: center;
+}
+
+// Secondary button — dimmed for lower-priority actions alongside a primary button
+.Button--secondary {
+  --button-background: rgba(255, 255, 255, 0.05) !important;
+  color: rgba(255, 255, 255, 0.6);
+
+  &:hover {
+    color: rgba(255, 255, 255, 0.9);
+  }
+}
+
+@media (max-width: 640px) {
+  :root {
+    font-size: 16px;
+  }
+
+  .Window {
+    padding: 0.75em 0.5em;
+  }
+
+  .AuthBox {
+    margin: 1em auto;
+    max-width: 100%;
+  }
+
+  .Window__footer {
+    padding: 6px 10px;
+    gap: 0.5em;
+  }
+
+  .Window__footer__user {
+    gap: 0.5em;
+  }
+
+  .Window__footer__avatar {
+    width: 2em;
+    height: 2em;
+    font-size: 0.85rem;
+  }
+
+  .Window__footer__email {
+    display: none;
+  }
+
+  .ServerItem {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .ServerItem__status {
+    margin-left: 0;
+  }
+}
+
 .Pagination {
   display: flex;
   gap: 0.5em;
   margin-top: 0.5em;
 }
 
-// Webkit scrollbar overrides to match launcher
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;

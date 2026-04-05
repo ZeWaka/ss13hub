@@ -20,3 +20,11 @@ export function providerDisplayName(provider: string): string {
     provider.charAt(0).toUpperCase() + provider.slice(1)
   );
 }
+
+const PROVIDER_ICONS: Record<string, string> = {
+  bab: "/byond.png",
+};
+
+export function providerIconUrl(provider: string): string | null {
+  return PROVIDER_ICONS[provider] ?? null;
+}

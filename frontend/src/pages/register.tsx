@@ -44,7 +44,7 @@ export function RegisterPage() {
 
   if (success) {
     return (
-      <Box width="28em" style={{ margin: "2em auto" }}>
+      <Box className="AuthBox">
         <Section title="Registration Successful">
           <Stack vertical>
             <Stack.Item>
@@ -62,7 +62,7 @@ export function RegisterPage() {
   }
 
   return (
-    <Box width="28em" style={{ margin: "2em auto" }}>
+    <Box className="AuthBox">
       <Section title="Register">
         <Stack vertical>
           <Stack.Item>
@@ -116,12 +116,9 @@ export function RegisterPage() {
             </Button>
           </Stack.Item>
           <Stack.Item>
-            <Box color="label">
-              Already have an account?{" "}
-              <Link to="/login" style={{ color: "var(--color-hyperlink)" }}>
-                Login
-              </Link>
-            </Box>
+            <Link to="/login" style={{ textDecoration: "none", display: "block" }}>
+              <Button fluid className="Button--secondary">Already have an account? Log in</Button>
+            </Link>
           </Stack.Item>
         </Stack>
       </Section>
