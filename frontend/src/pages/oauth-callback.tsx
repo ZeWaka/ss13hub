@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
-import { Box, NoticeBox, Section } from "tgui-core/components";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { Box, Button, NoticeBox, Section, Stack } from "tgui-core/components";
 import { apiFetch, setToken } from "../api/client";
 
 export function OAuthCallbackPage({ code, linked, error }: {
@@ -33,16 +33,25 @@ export function OAuthCallbackPage({ code, linked, error }: {
 
   if (displayError) {
     return (
-      <Box width="25em" style={{ margin: "2em auto" }}>
+      <Box className="AuthBox">
         <Section title="OAuth Error">
-          <NoticeBox danger>{displayError}</NoticeBox>
+          <Stack vertical>
+            <Stack.Item>
+              <NoticeBox danger>{displayError}</NoticeBox>
+            </Stack.Item>
+            <Stack.Item>
+              <Link to="/login" style={{ textDecoration: "none", display: "block" }}>
+                <Button fluid>Back to Login</Button>
+              </Link>
+            </Stack.Item>
+          </Stack>
         </Section>
       </Box>
     );
   }
 
   return (
-    <Box width="25em" style={{ margin: "2em auto" }}>
+    <Box className="AuthBox">
       <Section title="Completing login...">
         <Box color="label">Please wait...</Box>
       </Section>
