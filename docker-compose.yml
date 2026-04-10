@@ -25,6 +25,15 @@ services:
       SS13HUB_DATABASE__URL: postgres://ss13hub:${DB_PASSWORD:-ss13hub}@hub-db/ss13hub
     volumes:
       - ./config.toml:/app/config.toml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:3000/api/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    deploy:
+      update_config:
+        order: start-first
 
 volumes:
   hub-pgdata:

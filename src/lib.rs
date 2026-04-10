@@ -25,6 +25,7 @@ use crate::state::AppState;
 /// Build the full application router with the given state.
 pub fn build_router(state: AppState) -> Router {
     Router::new()
+        .route("/api/health", get(health))
         .route("/api/config", get(public_config))
         .merge(auth::router())
         .merge(account::router())
@@ -34,6 +35,11 @@ pub fn build_router(state: AppState) -> Router {
         .layer(TraceLayer::new_for_http())
         .layer(CorsLayer::permissive())
         .with_state(state)
+}
+
+async fn health(State(state): State<AppState>) -> Result<&'static str, crate::error::AppError> {
+    sqlx::query("SELECT 1").execute(&state.pool).await?;
+    Ok("ok")
 }
 
 async fn public_config(State(state): State<AppState>) -> Json<serde_json::Value> {
