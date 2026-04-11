@@ -34,19 +34,44 @@ fn parse_json_or_form<T: DeserializeOwned>(headers: &HeaderMap, body: &Bytes) ->
 use super::queries;
 
 /// Extract the real client IP, preferring X-Forwarded-For / X-Real-IP over ConnectInfo.
+/// Azure App Service / Front Door prefix entries with `:port`, so we accept both
+/// bare `IpAddr` and `SocketAddr` forms.
 fn real_ip(headers: &HeaderMap, connect_addr: SocketAddr) -> std::net::IpAddr {
     if let Some(forwarded) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok())
-        && let Some(first) = forwarded.split(',').next()
-        && let Ok(ip) = first.trim().parse::<std::net::IpAddr>()
+        && let Some(ip) = forwarded
+            .split(',')
+            .next()
+            .and_then(|s| parse_ip_entry(s.trim()))
     {
         return ip;
     }
-    if let Some(real_ip) = headers.get("x-real-ip").and_then(|v| v.to_str().ok())
-        && let Ok(ip) = real_ip.trim().parse::<std::net::IpAddr>()
+    if let Some(real_ip_hdr) = headers.get("x-real-ip").and_then(|v| v.to_str().ok())
+        && let Some(ip) = parse_ip_entry(real_ip_hdr.trim())
     {
         return ip;
     }
     connect_addr.ip()
+}
+
+/// Parse a single proxy-header entry. Accepts `IpAddr` (`1.2.3.4`, `::1`),
+/// `SocketAddr` (`1.2.3.4:5678`, `[::1]:5678`), and bracketed IPv6.
+fn parse_ip_entry(s: &str) -> Option<std::net::IpAddr> {
+    if let Ok(ip) = s.parse::<std::net::IpAddr>() {
+        return Some(ip);
+    }
+    if let Ok(sa) = s.parse::<std::net::SocketAddr>() {
+        return Some(sa.ip());
+    }
+
+    if let Some((host, _port)) = s.rsplit_once(':')
+        && let Ok(ip) = host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<std::net::IpAddr>()
+    {
+        return Some(ip);
+    }
+    None
 }
 
 #[derive(Deserialize)]
