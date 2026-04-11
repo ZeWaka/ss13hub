@@ -1,3 +1,5 @@
+use figment::Figment;
+use figment::providers::{Env, Format, Toml};
 use serde::Deserialize;
 use std::path::Path;
 
@@ -20,6 +22,17 @@ pub struct Config {
     pub scraper: Option<ScraperConfig>,
     #[serde(default)]
     pub hcaptcha: Option<HcaptchaConfig>,
+    #[serde(default)]
+    pub cors: CorsConfig,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct CorsConfig {
+    /// List of origins allowed to make cross-origin requests. Empty list
+    /// rejects all cross-origin requests. Example:
+    /// `["https://ss13hub.example.com"]`.
+    #[serde(default)]
+    pub allowed_origins: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -50,6 +63,12 @@ fn default_public_url() -> String {
 #[derive(Debug, Clone, Deserialize)]
 pub struct DatabaseConfig {
     pub url: String,
+    #[serde(default = "default_db_name")]
+    pub name: String,
+}
+
+fn default_db_name() -> String {
+    "ss13hub".into()
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -94,7 +113,7 @@ pub enum EmailProvider {
     Log,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct OAuthConfig {
     #[serde(default)]
     pub discord: Option<OAuthProviderConfig>,
@@ -220,15 +239,6 @@ impl Default for EmailConfig {
     }
 }
 
-impl Default for OAuthConfig {
-    fn default() -> Self {
-        Self {
-            discord: None,
-            bab: None,
-        }
-    }
-}
-
 impl Default for TopicConfig {
     fn default() -> Self {
         Self {
@@ -248,36 +258,18 @@ impl Default for BackgroundConfig {
     }
 }
 
-/// Resolve an environment variable override for a config field.
-/// Convention: SS13HUB_SECTION__FIELD (double underscore for nesting).
-fn env_override(val: &mut String, key: &str) {
-    if let Ok(v) = std::env::var(key) {
-        *val = v;
-    }
-}
-
 impl Config {
+    /// Load configuration from a TOML file (if it exists) layered with
+    /// `SS13HUB_`-prefixed environment variables. Env vars use double
+    /// underscores for nesting (e.g. `SS13HUB_DATABASE__URL`,
+    /// `SS13HUB_OAUTH__DISCORD__CLIENT_SECRET`).
     pub fn load(path: impl AsRef<Path>) -> anyhow::Result<Self> {
-        let contents = std::fs::read_to_string(path.as_ref())?;
-        let mut config: Config = toml::from_str(&contents)?;
-
-        env_override(&mut config.database.url, "SS13HUB_DATABASE__URL");
-        if let Some(ref mut email) = Some(&mut config.email) {
-            env_override(&mut email.api_key, "SS13HUB_EMAIL__API_KEY");
+        let path = path.as_ref();
+        let mut figment = Figment::new();
+        if path.exists() {
+            figment = figment.merge(Toml::file(path));
         }
-        if let Some(ref mut discord) = config.oauth.discord {
-            env_override(
-                &mut discord.client_secret,
-                "SS13HUB_OAUTH__DISCORD__CLIENT_SECRET",
-            );
-        }
-        if let Some(ref mut bab) = config.oauth.bab {
-            env_override(&mut bab.client_secret, "SS13HUB_OAUTH__BAB__CLIENT_SECRET");
-        }
-        if let Some(ref mut hcaptcha) = config.hcaptcha {
-            env_override(&mut hcaptcha.secret_key, "SS13HUB_HCAPTCHA__SECRET_KEY");
-        }
-
-        Ok(config)
+        figment = figment.merge(Env::prefixed("SS13HUB_").split("__").ignore(&["CONFIG"]));
+        Ok(figment.extract()?)
     }
 }

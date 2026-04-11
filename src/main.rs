@@ -1,8 +1,6 @@
 use std::net::SocketAddr;
 
-use sqlx::postgres::PgPoolOptions;
-
-use ss13hub::config;
+use ss13hub::{config, db};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -23,18 +21,16 @@ async fn main() -> anyhow::Result<()> {
         "loaded configuration"
     );
 
-    let pool = PgPoolOptions::new()
-        .max_connections(20)
-        .connect(&config.database.url)
-        .await?;
-    tracing::info!("connected to database");
+    let database = db::connect(&config.database.url, &config.database.name).await?;
+    tracing::info!(name = %config.database.name, "connected to mongodb");
 
-    sqlx::migrate!("./migrations").run(&pool).await?;
-    tracing::info!("migrations applied");
+    db::init_indexes(&database).await?;
+    tracing::info!("indexes initialized");
 
-    let state = ss13hub::build_state(pool, config.clone());
+    let state = ss13hub::build_state(database, config.clone());
 
-    ss13hub::tasks::spawn_all(&state);
+    #[cfg(feature = "jobs")]
+    ss13hub::jobs::spawn_all(&state);
 
     let app = ss13hub::build_router(state);
 

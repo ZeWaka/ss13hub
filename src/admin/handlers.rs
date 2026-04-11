@@ -1,10 +1,12 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
+use mongodb::bson::doc;
 use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::audit;
 use crate::auth::extractors::{self, SessionUser};
+use crate::db;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 
@@ -28,10 +30,10 @@ pub async fn list_users(
     user: SessionUser,
     Query(query): Query<ListUsersQuery>,
 ) -> AppResult<Json<Vec<queries::UserListRow>>> {
-    extractors::require_any_hub_admin(&state.pool, user.user_id).await?;
+    extractors::require_any_hub_admin(&state.db, user.user_id).await?;
 
     let users = queries::list_users(
-        &state.pool,
+        &state.db,
         query.search.as_deref(),
         query.limit.min(100),
         query.offset,
@@ -46,14 +48,14 @@ pub async fn get_user(
     user: SessionUser,
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<serde_json::Value>> {
-    extractors::require_any_hub_admin(&state.pool, user.user_id).await?;
+    extractors::require_any_hub_admin(&state.db, user.user_id).await?;
 
-    let detail = queries::get_user_detail(&state.pool, id)
+    let detail = queries::get_user_detail(&state.db, id)
         .await?
         .ok_or(AppError::NotFound)?;
-    let roles = queries::get_user_roles(&state.pool, id).await?;
-    let external = crate::account::queries::get_external_accounts(&state.pool, id).await?;
-    let username_history = crate::account::queries::get_username_history(&state.pool, id).await?;
+    let roles = queries::get_user_roles(&state.db, id).await?;
+    let external = crate::account::queries::get_external_accounts(&state.db, id).await?;
+    let username_history = crate::account::queries::get_username_history(&state.db, id).await?;
 
     Ok(Json(serde_json::json!({
         "user": detail,
@@ -74,20 +76,21 @@ pub async fn lock_user(
     Path(id): Path<Uuid>,
     Json(req): Json<LockRequest>,
 ) -> AppResult<()> {
-    extractors::require_sys_admin(&state.pool, user.user_id).await?;
+    extractors::require_sys_admin(&state.db, user.user_id).await?;
 
-    sqlx::query("UPDATE users SET admin_locked = $1 WHERE id = $2")
-        .bind(req.locked)
-        .bind(id)
-        .execute(&state.pool)
+    db::users(&state.db)
+        .update_one(
+            doc! { "_id": id },
+            doc! { "$set": { "admin_locked": req.locked } },
+        )
         .await?;
 
     if req.locked {
-        crate::auth::session::invalidate_user_sessions(&state.pool, id).await?;
+        crate::auth::session::invalidate_user_sessions(&state.db, id).await?;
     }
 
     audit::log_action(
-        &state.pool,
+        &state.db,
         Some(id),
         Some(user.user_id),
         if req.locked {
@@ -114,16 +117,17 @@ pub async fn set_notes(
     Path(id): Path<Uuid>,
     Json(req): Json<SetNotesRequest>,
 ) -> AppResult<()> {
-    extractors::require_any_hub_admin(&state.pool, user.user_id).await?;
+    extractors::require_any_hub_admin(&state.db, user.user_id).await?;
 
-    sqlx::query("UPDATE users SET admin_notes = $1 WHERE id = $2")
-        .bind(&req.notes)
-        .bind(id)
-        .execute(&state.pool)
+    db::users(&state.db)
+        .update_one(
+            doc! { "_id": id },
+            doc! { "$set": { "admin_notes": &req.notes } },
+        )
         .await?;
 
     audit::log_action(
-        &state.pool,
+        &state.db,
         Some(id),
         Some(user.user_id),
         audit::AuditAction::AdminNotesChanged,
@@ -154,22 +158,22 @@ pub async fn modify_roles(
     Path(id): Path<Uuid>,
     Json(req): Json<ModifyRolesRequest>,
 ) -> AppResult<()> {
-    extractors::require_sys_admin(&state.pool, user.user_id).await?;
+    extractors::require_sys_admin(&state.db, user.user_id).await?;
 
     let (action, changed) = match req.action {
         RoleAction::Add => {
-            let changed = queries::add_role(&state.pool, id, &req.role).await?;
+            let changed = queries::add_role(&state.db, id, &req.role).await?;
             (audit::AuditAction::RoleAdded, changed)
         }
         RoleAction::Remove => {
-            let changed = queries::remove_role(&state.pool, id, &req.role).await?;
+            let changed = queries::remove_role(&state.db, id, &req.role).await?;
             (audit::AuditAction::RoleRemoved, changed)
         }
     };
 
     if changed {
         audit::log_action(
-            &state.pool,
+            &state.db,
             Some(id),
             Some(user.user_id),
             action,
@@ -197,10 +201,10 @@ pub async fn list_audit_logs(
     user: SessionUser,
     Query(query): Query<AuditLogQuery>,
 ) -> AppResult<Json<Vec<audit::AuditLogRow>>> {
-    extractors::require_any_hub_admin(&state.pool, user.user_id).await?;
+    extractors::require_any_hub_admin(&state.db, user.user_id).await?;
 
     let logs = audit::query_logs(
-        &state.pool,
+        &state.db,
         query.user_id,
         query.action_type.as_deref(),
         query.limit.min(100),
@@ -215,9 +219,9 @@ pub async fn list_servers(
     State(state): State<AppState>,
     user: SessionUser,
 ) -> AppResult<Json<Vec<queries::ServerListRow>>> {
-    extractors::require_any_hub_admin(&state.pool, user.user_id).await?;
+    extractors::require_any_hub_admin(&state.db, user.user_id).await?;
 
-    let servers = queries::list_servers(&state.pool).await?;
+    let servers = queries::list_servers(&state.db).await?;
     Ok(Json(servers))
 }
 
@@ -226,10 +230,10 @@ pub async fn get_hwid_associations(
     user: SessionUser,
     Path(target_user_id): Path<Uuid>,
 ) -> AppResult<Json<Vec<crate::server::hwid::HwidAssociation>>> {
-    extractors::require_sys_admin(&state.pool, user.user_id).await?;
+    extractors::require_sys_admin(&state.db, user.user_id).await?;
 
     let associations =
-        crate::server::hwid::get_shared_hwid_users(&state.pool, target_user_id).await?;
+        crate::server::hwid::get_shared_hwid_users(&state.db, target_user_id).await?;
 
     Ok(Json(associations))
 }

@@ -1,8 +1,11 @@
-use chrono::{DateTime, Utc};
-use sqlx::PgPool;
+use chrono::{DateTime, Duration, Utc};
+use futures_util::TryStreamExt;
+use mongodb::Database;
+use mongodb::bson::{Document, doc};
 use std::net::IpAddr;
 use uuid::Uuid;
 
+use crate::db::{self, AuditLogDoc};
 use crate::error::AppResult;
 
 #[derive(Debug, Clone, Copy)]
@@ -49,128 +52,89 @@ impl AuditAction {
 }
 
 pub async fn log_action(
-    pool: &PgPool,
+    db: &Database,
     target_user_id: Option<Uuid>,
     actor_user_id: Option<Uuid>,
     action: AuditAction,
     data: serde_json::Value,
     actor_ip: Option<IpAddr>,
 ) -> AppResult<()> {
-    let ip_net = actor_ip.map(ipnetwork::IpNetwork::from);
-    sqlx::query(
-        r#"
-        INSERT INTO audit_logs (target_user_id, actor_user_id, action_type, data, actor_ip)
-        VALUES ($1, $2, $3, $4, $5)
-        "#,
-    )
-    .bind(target_user_id)
-    .bind(actor_user_id)
-    .bind(action.as_str())
-    .bind(&data)
-    .bind(ip_net)
-    .execute(pool)
-    .await?;
+    db::audit_logs(db)
+        .insert_one(AuditLogDoc {
+            id: None,
+            target_user_id,
+            actor_user_id,
+            action_type: action.as_str().to_string(),
+            data,
+            actor_ip: actor_ip.map(|ip| ip.to_string()),
+            created_at: Utc::now(),
+        })
+        .await?;
     Ok(())
 }
 
-#[derive(sqlx::FromRow, serde::Serialize)]
+#[derive(serde::Serialize)]
 pub struct AuditLogRow {
-    pub id: i64,
+    pub id: String,
     pub target_user_id: Option<Uuid>,
     pub actor_user_id: Option<Uuid>,
     pub action_type: String,
     pub data: serde_json::Value,
-    pub actor_ip: Option<ipnetwork::IpNetwork>,
+    pub actor_ip: Option<String>,
     pub created_at: DateTime<Utc>,
 }
 
+impl From<AuditLogDoc> for AuditLogRow {
+    fn from(d: AuditLogDoc) -> Self {
+        Self {
+            id: d.id.map(|o| o.to_hex()).unwrap_or_default(),
+            target_user_id: d.target_user_id,
+            actor_user_id: d.actor_user_id,
+            action_type: d.action_type,
+            data: d.data,
+            actor_ip: d.actor_ip,
+            created_at: d.created_at,
+        }
+    }
+}
+
 pub async fn query_logs(
-    pool: &PgPool,
+    db: &Database,
     target_user_id: Option<Uuid>,
     action_type: Option<&str>,
     limit: i64,
     offset: i64,
 ) -> AppResult<Vec<AuditLogRow>> {
-    let logs = match (target_user_id, action_type) {
-        (Some(uid), Some(action)) => {
-            sqlx::query_as::<_, AuditLogRow>(
-                r#"
-                SELECT id, target_user_id, actor_user_id, action_type, data, actor_ip, created_at
-                FROM audit_logs
-                WHERE target_user_id = $1 AND action_type = $2
-                ORDER BY created_at DESC
-                LIMIT $3 OFFSET $4
-                "#,
-            )
-            .bind(uid)
-            .bind(action)
-            .bind(limit)
-            .bind(offset)
-            .fetch_all(pool)
-            .await?
-        }
-        (Some(uid), None) => {
-            sqlx::query_as::<_, AuditLogRow>(
-                r#"
-                SELECT id, target_user_id, actor_user_id, action_type, data, actor_ip, created_at
-                FROM audit_logs
-                WHERE target_user_id = $1
-                ORDER BY created_at DESC
-                LIMIT $2 OFFSET $3
-                "#,
-            )
-            .bind(uid)
-            .bind(limit)
-            .bind(offset)
-            .fetch_all(pool)
-            .await?
-        }
-        (None, Some(action)) => {
-            sqlx::query_as::<_, AuditLogRow>(
-                r#"
-                SELECT id, target_user_id, actor_user_id, action_type, data, actor_ip, created_at
-                FROM audit_logs
-                WHERE action_type = $1
-                ORDER BY created_at DESC
-                LIMIT $2 OFFSET $3
-                "#,
-            )
-            .bind(action)
-            .bind(limit)
-            .bind(offset)
-            .fetch_all(pool)
-            .await?
-        }
-        (None, None) => {
-            sqlx::query_as::<_, AuditLogRow>(
-                r#"
-                SELECT id, target_user_id, actor_user_id, action_type, data, actor_ip, created_at
-                FROM audit_logs
-                ORDER BY created_at DESC
-                LIMIT $1 OFFSET $2
-                "#,
-            )
-            .bind(limit)
-            .bind(offset)
-            .fetch_all(pool)
-            .await?
-        }
-    };
-    Ok(logs)
+    let mut filter = Document::new();
+    if let Some(uid) = target_user_id {
+        filter.insert("target_user_id", uid);
+    }
+    if let Some(action) = action_type {
+        filter.insert("action_type", action);
+    }
+
+    let cursor = db::audit_logs(db)
+        .find(filter)
+        .sort(doc! { "created_at": -1 })
+        .skip(offset.max(0) as u64)
+        .limit(limit.max(0))
+        .await?;
+    let logs: Vec<AuditLogDoc> = cursor.try_collect().await?;
+    Ok(logs.into_iter().map(Into::into).collect())
 }
 
 /// Purge IP addresses from audit logs older than the retention period.
-pub async fn purge_old_ips(pool: &PgPool, retention_days: i64) -> anyhow::Result<u64> {
-    let result = sqlx::query(
-        r#"
-        UPDATE audit_logs
-        SET actor_ip = NULL
-        WHERE actor_ip IS NOT NULL
-          AND created_at < NOW() - make_interval(days => $1)
-        "#,
-    )
-    .bind(retention_days as i32)
-    .execute(pool)
-    .await?;
-    Ok(result.rows_affected())
+pub async fn purge_old_ips(db: &Database, retention_days: i64) -> anyhow::Result<u64> {
+    let cutoff = Utc::now() - Duration::days(retention_days);
+    let cutoff_bson = mongodb::bson::DateTime::from_chrono(cutoff);
+    let result = db::audit_logs(db)
+        .update_many(
+            doc! {
+                "actor_ip": { "$ne": null },
+                "created_at": { "$lt": cutoff_bson },
+            },
+            doc! { "$set": { "actor_ip": null } },
+        )
+        .await?;
+    Ok(result.modified_count)
 }

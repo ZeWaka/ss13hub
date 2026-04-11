@@ -12,21 +12,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: ss13hub
-          POSTGRES_PASSWORD: testpassword
-          POSTGRES_DB: ss13hub
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 5
-
     steps:
       - uses: actions/checkout@v4
 
@@ -47,8 +32,55 @@ jobs:
 
       - name: Run tests
         run: cargo test
-        env:
-          DATABASE_URL: postgres://ss13hub:testpassword@localhost:5432/ss13hub
+
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+  feature_variants:
+    name: Feature variant — ${{ matrix.variant.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        variant:
+          - name: api-only (split deploy)
+            features: --no-default-features --features api
+          - name: api + embed-frontend (single binary)
+            features: --no-default-features --features embed-frontend
+          - name: job-ip-purge
+            features: --no-default-features --features job-ip-purge
+          - name: job-topic-poll
+            features: --no-default-features --features job-topic-poll
+          - name: job-scraper-sync
+            features: --no-default-features --features job-scraper-sync
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore Rust toolchain cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Stub frontend/dist
+        if: contains(matrix.variant.features, 'embed-frontend')
+        run: |
+          mkdir -p frontend/dist
+          printf '<!doctype html><title>stub</title>' > frontend/dist/index.html
+
+      - name: cargo check
+        run: cargo check ${{ matrix.variant.features }}
+
+      - name: cargo clippy
+        run: cargo clippy ${{ matrix.variant.features }} -- -D warnings
 
   integration_test:
     name: Integration Test (ss13lib)

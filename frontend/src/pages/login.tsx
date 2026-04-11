@@ -3,7 +3,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { Section, Stack, Box, Button, Input, NoticeBox } from "tgui-core/components";
 import { login, logout } from "../api/auth";
-import { ApiError, formatError } from "../api/client";
+import { ApiError, apiUrl, formatError } from "../api/client";
 import { getPublicConfig, providerDisplayName } from "../api/config";
 import { ProviderIcon } from "../components/ProviderIcon";
 import { useAuth } from "../hooks/useAuth";
@@ -175,7 +175,7 @@ export function LoginPage() {
                   <Button
                     fluid
                     onClick={() => {
-                      window.location.href = `/api/auth/oauth/${provider}/authorize`;
+                      window.location.href = apiUrl(`/api/auth/oauth/${provider}/authorize`);
                     }}
                   >
                     <ProviderIcon provider={provider} /> Login with {providerDisplayName(provider)}

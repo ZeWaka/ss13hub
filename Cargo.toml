@@ -2,75 +2,123 @@
 name = "ss13hub"
 version = "0.1.0"
 edition = "2024"
+default-run = "ss13hub"
 
 [dependencies]
-# Web framework
-axum = { version = "0.8", features = ["macros"] }
-axum-extra = { version = "0.10", features = ["typed-header"] }
+# Shared runtime + data
 tokio = { version = "1", features = ["full"] }
-tower = { version = "0.5", features = ["util"] }
-tower-http = { version = "0.6", features = ["trace", "cors"] }
+mongodb = "3"
+bson = { version = "2", features = ["chrono-0_4", "uuid-1"] }
+futures-util = "0.3"
 
-# Database
-sqlx = { version = "0.8", features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "chrono", "json", "ipnetwork"] }
-
-# Serialization
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
 
-# Auth / Crypto
-argon2 = "0.5"
-rand = "0.8"
-base64 = "0.22"
-
-# 2FA
-totp-rs = { version = "5", features = ["gen_secret", "otpauth"] }
-
-# OAuth
-oauth2 = "4"
-jsonwebtoken = "9"
-reqwest = { version = "0.12", features = ["json"] }
-
-# BYOND Topic polling
-http2byond = "0.2"
-
-# Time
 chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4", "serde"] }
 
-# Logging
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 
-# UUID
-uuid = { version = "1", features = ["v4", "serde"] }
-
-# Config
-dotenvy = "0.15"
-
-# IP address handling
-ipnetwork = "0.20"
-
-# Error handling
 thiserror = "2"
 anyhow = "1"
-
-# Async traits
 async-trait = "0.1"
 
-# URL encoding
-urlencoding = "2"
-serde_urlencoded = "0.7.1"
+rand = "0.8"
+base64 = "0.22"
+regex = "1"
+dotenvy = "0.15"
 
-# SPA serving (optional, for production builds)
-rust-embed = { version = "8", optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 mime_guess = "2"
 
+figment = { version = "0.10", features = ["toml", "env"] }
+
+# API-only (gated behind `api`)
+axum = { version = "0.8", features = ["macros"], optional = true }
+axum-extra = { version = "0.10", features = ["typed-header"], optional = true }
+tower = { version = "0.5", features = ["util"], optional = true }
+tower-http = { version = "0.6", features = ["trace", "cors"], optional = true }
+argon2 = { version = "0.5", optional = true }
+totp-rs = { version = "5", features = ["gen_secret", "otpauth"], optional = true }
+oauth2 = { version = "4", optional = true }
+jsonwebtoken = { version = "9", optional = true }
+urlencoding = { version = "2", optional = true }
+serde_urlencoded = { version = "0.7.1", optional = true }
+rust-embed = { version = "8", optional = true }
+
+# Jobs-only (gated behind `jobs`)
+http2byond = { version = "0.2", optional = true }
+hyper = { version = "1", features = ["server", "http1"], optional = true }
+hyper-util = { version = "0.1", features = ["tokio"], optional = true }
+http-body-util = { version = "0.1", optional = true }
+bytes = { version = "1", optional = true }
+
 [features]
-default = []
-embed-frontend = ["rust-embed"]
+default = [
+    "api",
+    "jobs",
+    "job-ip-purge",
+    "job-topic-poll",
+    "job-scraper-sync",
+]
+
+api = [
+    "dep:axum",
+    "dep:axum-extra",
+    "dep:tower",
+    "dep:tower-http",
+    "dep:argon2",
+    "dep:totp-rs",
+    "dep:oauth2",
+    "dep:jsonwebtoken",
+    "dep:urlencoding",
+    "dep:serde_urlencoded",
+]
+
+jobs = [
+    "dep:hyper",
+    "dep:hyper-util",
+    "dep:http-body-util",
+    "dep:bytes",
+]
+
+job-ip-purge = ["jobs"]
+job-topic-poll = ["jobs", "dep:http2byond"]
+job-scraper-sync = ["jobs"]
+
+embed-frontend = ["api", "dep:rust-embed"]
+
+[[bin]]
+name = "ss13hub"
+path = "src/main.rs"
+required-features = ["api"]
+
+[[bin]]
+name = "job-ip-purge"
+path = "src/bin/job_ip_purge.rs"
+required-features = ["job-ip-purge"]
+
+[[bin]]
+name = "job-topic-poll"
+path = "src/bin/job_topic_poll.rs"
+required-features = ["job-topic-poll"]
+
+[[bin]]
+name = "job-scraper-sync"
+path = "src/bin/job_scraper_sync.rs"
+required-features = ["job-scraper-sync"]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
 
 [dev-dependencies]
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }
 uuid = { version = "1", features = ["v4"] }
+testcontainers = { version = "0.23", features = ["reusable-containers"] }
+testcontainers-modules = { version = "0.11", features = ["mongo"] }

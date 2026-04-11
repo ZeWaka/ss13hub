@@ -1,13 +1,11 @@
-pub mod handlers;
-pub mod hwid;
 pub mod queries;
-pub mod topic;
 
-use axum::Router;
-use axum::routing::{get, post};
+#[cfg(feature = "api")]
+pub mod handlers;
+#[cfg(feature = "api")]
+pub mod hwid;
+
 use serde::{Deserialize, Deserializer, Serialize};
-
-use crate::state::AppState;
 
 /// Cached status from a Topic poll, stored in memory.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -203,10 +201,10 @@ pub fn sanitize_status(status: &mut ServerStatus) {
     if status.pop < 0 {
         status.pop = 0;
     }
-    if let Some(ref mut cap) = status.pop_cap {
-        if *cap < 0 {
-            *cap = 0;
-        }
+    if let Some(ref mut cap) = status.pop_cap
+        && *cap < 0
+    {
+        *cap = 0;
     }
     if let Some(ref mut tags) = status.server_tags {
         *tags = filter_tags(tags);
@@ -286,7 +284,11 @@ pub fn filter_tags(tags: &[String]) -> Vec<String> {
         .collect()
 }
 
-pub fn router() -> Router<AppState> {
+#[cfg(feature = "api")]
+pub fn router() -> axum::Router<crate::state::AppState> {
+    use axum::Router;
+    use axum::routing::{get, post};
+
     Router::new()
         // Game-server-facing endpoints (match ss13lib wire format)
         .route("/api/server/handshake", get(handlers::handshake))

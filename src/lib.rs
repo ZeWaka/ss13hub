@@ -1,72 +1,132 @@
-pub mod account;
-pub mod admin;
 pub mod audit;
 pub mod auth;
 pub mod config;
+pub mod db;
 pub mod email;
 pub mod error;
 pub mod server;
-pub mod spa;
 pub mod state;
-pub mod tasks;
+
+#[cfg(feature = "api")]
+pub mod account;
+#[cfg(feature = "api")]
+pub mod admin;
+#[cfg(feature = "embed-frontend")]
+pub mod spa;
+
+#[cfg(feature = "jobs")]
+pub mod jobs;
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use axum::extract::State;
-use axum::routing::get;
-use axum::{Json, Router};
+use mongodb::Database;
 use tokio::sync::RwLock;
-use tower_http::cors::CorsLayer;
-use tower_http::trace::TraceLayer;
 
 use crate::state::AppState;
 
-/// Build the full application router with the given state.
-pub fn build_router(state: AppState) -> Router {
-    Router::new()
-        .route("/api/health", get(health))
-        .route("/api/config", get(public_config))
-        .merge(auth::router())
-        .merge(account::router())
-        .merge(server::router())
-        .merge(admin::router())
-        .fallback(spa::serve_spa)
-        .layer(TraceLayer::new_for_http())
-        .layer(CorsLayer::permissive())
-        .with_state(state)
-}
+#[cfg(feature = "api")]
+pub use api_router::build_router;
 
-async fn health(State(state): State<AppState>) -> Result<&'static str, crate::error::AppError> {
-    sqlx::query("SELECT 1").execute(&state.pool).await?;
-    Ok("ok")
-}
+#[cfg(feature = "api")]
+mod api_router {
+    use axum::extract::State;
+    use axum::routing::get;
+    use axum::{Json, Router};
+    use mongodb::bson::doc;
+    use tower_http::cors::CorsLayer;
+    use tower_http::trace::TraceLayer;
 
-async fn public_config(State(state): State<AppState>) -> Json<serde_json::Value> {
-    let mut providers = Vec::new();
-    if state.config.oauth.discord.is_some() {
-        providers.push("discord");
+    use crate::state::AppState;
+
+    pub fn build_router(state: AppState) -> Router {
+        let router = Router::new()
+            .route("/api/health", get(health))
+            .route("/api/config", get(public_config))
+            .merge(crate::auth::router())
+            .merge(crate::account::router())
+            .merge(crate::server::router())
+            .merge(crate::admin::router());
+
+        #[cfg(feature = "embed-frontend")]
+        let router = router.fallback(crate::spa::serve_spa);
+
+        router
+            .layer(TraceLayer::new_for_http())
+            .layer(cors_layer(&state))
+            .with_state(state)
     }
-    if state.config.oauth.bab.is_some() {
-        providers.push("bab");
+
+    fn cors_layer(state: &AppState) -> CorsLayer {
+        #[cfg(feature = "embed-frontend")]
+        {
+            let _ = state;
+            CorsLayer::permissive()
+        }
+
+        #[cfg(not(feature = "embed-frontend"))]
+        {
+            use axum::http::{HeaderValue, Method};
+            use tower_http::cors::AllowOrigin;
+
+            let origins: Vec<HeaderValue> = state
+                .config
+                .cors
+                .allowed_origins
+                .iter()
+                .filter_map(|o| HeaderValue::from_str(o).ok())
+                .collect();
+
+            if origins.is_empty() {
+                tracing::warn!(
+                    "CORS allow-list is empty — all cross-origin requests will be rejected"
+                );
+            }
+
+            CorsLayer::new()
+                .allow_origin(AllowOrigin::list(origins))
+                .allow_methods([
+                    Method::GET,
+                    Method::POST,
+                    Method::PUT,
+                    Method::DELETE,
+                    Method::OPTIONS,
+                ])
+                .allow_headers([
+                    axum::http::header::CONTENT_TYPE,
+                    axum::http::header::AUTHORIZATION,
+                ])
+                .allow_credentials(true)
+        }
     }
 
-    Json(serde_json::json!({
-        "hcaptcha_sitekey": state.config.hcaptcha.as_ref().map(|c| &c.site_key),
-        "oauth_providers": providers,
-    }))
+    async fn health(State(state): State<AppState>) -> Result<&'static str, crate::error::AppError> {
+        state.db.run_command(doc! { "ping": 1 }).await?;
+        Ok("ok")
+    }
+
+    async fn public_config(State(state): State<AppState>) -> Json<serde_json::Value> {
+        let mut providers = Vec::new();
+        if state.config.oauth.discord.is_some() {
+            providers.push("discord");
+        }
+        if state.config.oauth.bab.is_some() {
+            providers.push("bab");
+        }
+
+        Json(serde_json::json!({
+            "hcaptcha_sitekey": state.config.hcaptcha.as_ref().map(|c| &c.site_key),
+            "oauth_providers": providers,
+        }))
+    }
 }
 
-/// Build an AppState from a pool and default test config.
-/// Useful for integration tests.
-pub fn build_state(pool: sqlx::PgPool, config: config::Config) -> AppState {
+pub fn build_state(db: Database, config: config::Config) -> AppState {
     let email_sender = email::create_email_sender(&config.email);
-    let email_queue = email::spawn_email_worker(email_sender.clone());
     AppState {
-        pool,
+        db,
         config: Arc::new(config),
         server_status_cache: Arc::new(RwLock::new(HashMap::new())),
         email_sender,
-        email_queue,
     }
 }

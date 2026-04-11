@@ -17,10 +17,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/account/enable-2fa", post(handlers::enable_2fa))
         .route("/api/account/confirm-2fa", post(handlers::confirm_2fa))
         .route("/api/account/disable-2fa", post(handlers::disable_2fa))
-        .route(
-            "/api/account/link/{provider}",
-            get(handlers::link_provider),
-        )
+        .route("/api/account/link/{provider}", get(handlers::link_provider))
         .route(
             "/api/account/unlink/{provider}",
             delete(handlers::unlink_provider),

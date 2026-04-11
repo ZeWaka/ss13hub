@@ -1,11 +1,12 @@
 mod helpers;
 
 use axum::http::StatusCode;
+use mongodb::bson::doc;
 use serde_json::json;
-use sqlx::PgPool;
 use totp_rs::{Algorithm, Secret, TOTP};
 
 use helpers::*;
+use ss13hub::db;
 
 /// Generate a valid TOTP code from a base32 secret.
 fn generate_totp_code(secret_b32: &str) -> String {
@@ -14,9 +15,9 @@ fn generate_totp_code(secret_b32: &str) -> String {
     totp.generate_current().unwrap()
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn register_success(pool: PgPool) {
-    let app = test_app(pool);
+#[tokio::test]
+async fn register_success() {
+    let (app, _db) = test_app().await;
     let (status, body) = post_json(
         &app,
         "/api/auth/register",
@@ -27,9 +28,9 @@ async fn register_success(pool: PgPool) {
     assert!(body["user_id"].is_string());
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn register_duplicate_username(pool: PgPool) {
-    let app = test_app(pool);
+#[tokio::test]
+async fn register_duplicate_username() {
+    let (app, _db) = test_app().await;
     register_user(&app, "alice", "alice@test.com", "password123").await;
 
     let (status, body) = post_json(
@@ -42,9 +43,9 @@ async fn register_duplicate_username(pool: PgPool) {
     assert!(body["error"].as_str().unwrap().contains("already taken"));
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn register_duplicate_email(pool: PgPool) {
-    let app = test_app(pool);
+#[tokio::test]
+async fn register_duplicate_email() {
+    let (app, _db) = test_app().await;
     register_user(&app, "alice", "alice@test.com", "password123").await;
 
     let (status, _) = post_json(
@@ -56,9 +57,9 @@ async fn register_duplicate_email(pool: PgPool) {
     assert_eq!(status, StatusCode::CONFLICT);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn register_short_password(pool: PgPool) {
-    let app = test_app(pool);
+#[tokio::test]
+async fn register_short_password() {
+    let (app, _db) = test_app().await;
     let (status, body) = post_json(
         &app,
         "/api/auth/register",
@@ -69,9 +70,9 @@ async fn register_short_password(pool: PgPool) {
     assert!(body["error"].as_str().unwrap().contains("at least 8"));
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn register_invalid_username_chars(pool: PgPool) {
-    let app = test_app(pool);
+#[tokio::test]
+async fn register_invalid_username_chars() {
+    let (app, _db) = test_app().await;
     let (status, _) = post_json(
         &app,
         "/api/auth/register",
@@ -81,9 +82,9 @@ async fn register_invalid_username_chars(pool: PgPool) {
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn register_username_too_short(pool: PgPool) {
-    let app = test_app(pool);
+#[tokio::test]
+async fn register_username_too_short() {
+    let (app, _db) = test_app().await;
     let (status, _) = post_json(
         &app,
         "/api/auth/register",
@@ -93,9 +94,9 @@ async fn register_username_too_short(pool: PgPool) {
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn login_success(pool: PgPool) {
-    let app = test_app(pool);
+#[tokio::test]
+async fn login_success() {
+    let (app, _db) = test_app().await;
     register_user(&app, "alice", "alice@test.com", "password123").await;
 
     let (status, body) = post_json(
@@ -111,9 +112,9 @@ async fn login_success(pool: PgPool) {
     assert!(body["expire_time"].is_string());
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn login_by_email(pool: PgPool) {
-    let app = test_app(pool);
+#[tokio::test]
+async fn login_by_email() {
+    let (app, _db) = test_app().await;
     register_user(&app, "alice", "alice@test.com", "password123").await;
 
     let (status, body) = post_json(
@@ -126,9 +127,9 @@ async fn login_by_email(pool: PgPool) {
     assert_eq!(body["username"], "alice");
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn login_wrong_password(pool: PgPool) {
-    let app = test_app(pool);
+#[tokio::test]
+async fn login_wrong_password() {
+    let (app, _db) = test_app().await;
     register_user(&app, "alice", "alice@test.com", "password123").await;
 
     let (status, _) = post_json(
@@ -140,9 +141,9 @@ async fn login_wrong_password(pool: PgPool) {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn login_nonexistent_user(pool: PgPool) {
-    let app = test_app(pool);
+#[tokio::test]
+async fn login_nonexistent_user() {
+    let (app, _db) = test_app().await;
     let (status, _) = post_json(
         &app,
         "/api/auth/login",
@@ -152,9 +153,9 @@ async fn login_nonexistent_user(pool: PgPool) {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn logout_invalidates_token(pool: PgPool) {
-    let app = test_app(pool);
+#[tokio::test]
+async fn logout_invalidates_token() {
+    let (app, _db) = test_app().await;
     let (_uid, token) = register_and_login(&app, "alice", "alice@test.com", "password123").await;
 
     let (status, _) = post_json_auth(&app, "/api/auth/logout", json!(null), &token).await;
@@ -164,25 +165,24 @@ async fn logout_invalidates_token(pool: PgPool) {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn access_without_auth_is_unauthorized(pool: PgPool) {
-    let app = test_app(pool);
+#[tokio::test]
+async fn access_without_auth_is_unauthorized() {
+    let (app, _db) = test_app().await;
     let (status, _) = get(&app, "/api/account").await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn access_with_bad_token_is_unauthorized(pool: PgPool) {
-    let app = test_app(pool);
+#[tokio::test]
+async fn access_with_bad_token_is_unauthorized() {
+    let (app, _db) = test_app().await;
     let (status, _) = get_auth(&app, "/api/account", "bogus-token").await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn forgot_password_always_200(pool: PgPool) {
-    let app = test_app(pool);
+#[tokio::test]
+async fn forgot_password_always_200() {
+    let (app, _db) = test_app().await;
 
-    // Non-existent email — still 200
     let (status, _) = post_json(
         &app,
         "/api/auth/forgot-password",
@@ -191,7 +191,6 @@ async fn forgot_password_always_200(pool: PgPool) {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // Existing email — also 200
     register_user(&app, "alice", "alice@test.com", "password123").await;
     let (status, _) = post_json(
         &app,
@@ -202,9 +201,9 @@ async fn forgot_password_always_200(pool: PgPool) {
     assert_eq!(status, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn reset_password_flow(pool: PgPool) {
-    let app = test_app(pool.clone());
+#[tokio::test]
+async fn reset_password_flow() {
+    let (app, database) = test_app().await;
     register_user(&app, "alice", "alice@test.com", "password123").await;
 
     post_json(
@@ -215,11 +214,12 @@ async fn reset_password_flow(pool: PgPool) {
     .await;
 
     // Grab the token from DB directly (since we use LogEmailSender)
-    let token: String =
-        sqlx::query_scalar("SELECT token FROM password_reset_tokens ORDER BY id DESC LIMIT 1")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let token_doc = db::password_reset_tokens(&database)
+        .find_one(doc! {})
+        .await
+        .unwrap()
+        .unwrap();
+    let token = token_doc.token;
 
     let (status, _) = post_json(
         &app,
@@ -246,16 +246,17 @@ async fn reset_password_flow(pool: PgPool) {
     assert_eq!(status, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn email_confirmation_flow(pool: PgPool) {
-    let app = test_app(pool.clone());
+#[tokio::test]
+async fn email_confirmation_flow() {
+    let (app, database) = test_app().await;
     register_user(&app, "alice", "alice@test.com", "password123").await;
 
-    let token: String =
-        sqlx::query_scalar("SELECT token FROM email_confirmation_tokens ORDER BY id DESC LIMIT 1")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let token_doc = db::email_confirmation_tokens(&database)
+        .find_one(doc! {})
+        .await
+        .unwrap()
+        .unwrap();
+    let token = token_doc.token;
 
     let (status, _) = post_json(&app, "/api/auth/confirm-email", json!({"token": token})).await;
     assert_eq!(status, StatusCode::OK);
@@ -264,9 +265,9 @@ async fn email_confirmation_flow(pool: PgPool) {
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn password_change_invalidates_old_sessions(pool: PgPool) {
-    let app = test_app(pool);
+#[tokio::test]
+async fn password_change_invalidates_old_sessions() {
+    let (app, _db) = test_app().await;
     let (_uid, token) = register_and_login(&app, "alice", "alice@test.com", "password123").await;
 
     let (status, _) = post_json_auth(
@@ -292,7 +293,7 @@ async fn password_change_invalidates_old_sessions(pool: PgPool) {
 
 async fn enable_2fa_for_user(app: &axum::Router, token: &str) -> Vec<String> {
     let (status, body) = post_json_auth(app, "/api/account/enable-2fa", json!(null), token).await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::OK, "enable-2fa body: {body}");
     let secret = body["secret"].as_str().unwrap();
     let code = generate_totp_code(secret);
 
@@ -303,7 +304,7 @@ async fn enable_2fa_for_user(app: &axum::Router, token: &str) -> Vec<String> {
         token,
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::OK, "confirm-2fa body: {body}");
 
     body["recovery_codes"]
         .as_array()
@@ -313,23 +314,22 @@ async fn enable_2fa_for_user(app: &axum::Router, token: &str) -> Vec<String> {
         .collect()
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn two_factor_confirm_returns_recovery_codes(pool: PgPool) {
-    let app = test_app(pool);
+#[tokio::test]
+async fn two_factor_confirm_returns_recovery_codes() {
+    let (app, _db) = test_app().await;
     let (_uid, token) = register_and_login(&app, "alice", "alice@test.com", "password123").await;
 
     let codes = enable_2fa_for_user(&app, &token).await;
     assert_eq!(codes.len(), 10);
-    // Each code should be in xxxxx-xxxxx format
     for code in &codes {
         assert_eq!(code.len(), 11, "unexpected code format: {code}");
         assert_eq!(code.chars().nth(5), Some('-'));
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn login_with_2fa_requires_code(pool: PgPool) {
-    let app = test_app(pool);
+#[tokio::test]
+async fn login_with_2fa_requires_code() {
+    let (app, _db) = test_app().await;
     let (_uid, token) = register_and_login(&app, "alice", "alice@test.com", "password123").await;
     enable_2fa_for_user(&app, &token).await;
 
@@ -343,9 +343,9 @@ async fn login_with_2fa_requires_code(pool: PgPool) {
     assert_eq!(body["requires_2fa"], true);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn login_with_recovery_code(pool: PgPool) {
-    let app = test_app(pool);
+#[tokio::test]
+async fn login_with_recovery_code() {
+    let (app, _db) = test_app().await;
     let (_uid, token) = register_and_login(&app, "alice", "alice@test.com", "password123").await;
     let codes = enable_2fa_for_user(&app, &token).await;
 
@@ -363,14 +363,13 @@ async fn login_with_recovery_code(pool: PgPool) {
     assert!(body["token"].is_string());
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn recovery_code_is_single_use(pool: PgPool) {
-    let app = test_app(pool);
+#[tokio::test]
+async fn recovery_code_is_single_use() {
+    let (app, _db) = test_app().await;
     let (_uid, token) = register_and_login(&app, "alice", "alice@test.com", "password123").await;
     let codes = enable_2fa_for_user(&app, &token).await;
     let code = &codes[0];
 
-    // First use succeeds
     let (status, _) = post_json(
         &app,
         "/api/auth/login",
@@ -383,7 +382,6 @@ async fn recovery_code_is_single_use(pool: PgPool) {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // Second use of same code fails
     let (status, _) = post_json(
         &app,
         "/api/auth/login",
@@ -397,9 +395,9 @@ async fn recovery_code_is_single_use(pool: PgPool) {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn invalid_recovery_code_rejected(pool: PgPool) {
-    let app = test_app(pool);
+#[tokio::test]
+async fn invalid_recovery_code_rejected() {
+    let (app, _db) = test_app().await;
     let (_uid, token) = register_and_login(&app, "alice", "alice@test.com", "password123").await;
     enable_2fa_for_user(&app, &token).await;
 
@@ -416,9 +414,9 @@ async fn invalid_recovery_code_rejected(pool: PgPool) {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn oauth_callback_rejects_invalid_state(pool: PgPool) {
-    let app = test_app(pool);
+#[tokio::test]
+async fn oauth_callback_rejects_invalid_state() {
+    let (app, _db) = test_app().await;
 
     let (status, body) = get(
         &app,

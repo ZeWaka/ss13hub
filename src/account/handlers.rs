@@ -1,11 +1,15 @@
 use axum::Json;
 use axum::extract::{Path, State};
+use chrono::{Duration, Utc};
+use mongodb::Database;
+use mongodb::bson::doc;
 use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::audit;
 use crate::auth::extractors::SessionUser;
 use crate::auth::{password, session, totp};
+use crate::db::{self, EmailConfirmationTokenDoc, OAuthStateDoc, RecoveryCodeEntry};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 
@@ -15,8 +19,8 @@ pub async fn get_profile(
     State(state): State<AppState>,
     user: SessionUser,
 ) -> AppResult<Json<serde_json::Value>> {
-    let profile = queries::get_user_profile(&state.pool, user.user_id).await?;
-    let external = queries::get_external_accounts(&state.pool, user.user_id).await?;
+    let profile = queries::get_user_profile(&state.db, user.user_id).await?;
+    let external = queries::get_external_accounts(&state.db, user.user_id).await?;
 
     Ok(Json(serde_json::json!({
         "user": profile,
@@ -45,17 +49,16 @@ pub async fn change_email(
         base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, bytes)
     };
 
-    sqlx::query(
-        r#"
-        INSERT INTO email_confirmation_tokens (user_id, token, new_email, expires_at)
-        VALUES ($1, $2, $3, NOW() + INTERVAL '24 hours')
-        "#,
-    )
-    .bind(user.user_id)
-    .bind(&token)
-    .bind(&req.new_email)
-    .execute(&state.pool)
-    .await?;
+    db::email_confirmation_tokens(&state.db)
+        .insert_one(EmailConfirmationTokenDoc {
+            id: None,
+            user_id: user.user_id,
+            token: token.clone(),
+            new_email: Some(req.new_email.clone()),
+            expires_at: Utc::now() + Duration::hours(24),
+            consumed: false,
+        })
+        .await?;
 
     let public_url = &state.config.server.public_url;
     let confirm_url = format!("{public_url}/confirm-email?token={token}");
@@ -63,14 +66,16 @@ pub async fn change_email(
         "Please confirm your new email by clicking the link below:<br>\
          <a href=\"{confirm_url}\">{confirm_url}</a>"
     );
-    state.email_queue.send(
-        req.new_email.clone(),
-        "SS13Hub Email Change Confirmation".into(),
-        body,
-    );
+    if let Err(e) = state
+        .email_sender
+        .send_email(&req.new_email, "SS13Hub Email Change Confirmation", &body)
+        .await
+    {
+        tracing::error!(to = %req.new_email, error = %e, "failed to send email change confirmation");
+    }
 
     audit::log_action(
-        &state.pool,
+        &state.db,
         Some(user.user_id),
         Some(user.user_id),
         audit::AuditAction::EmailChangeRequested,
@@ -100,13 +105,12 @@ pub async fn change_password(
         )));
     }
 
-    let hash = sqlx::query_scalar::<_, Option<String>>(
-        "SELECT password_hash FROM users WHERE id = $1",
-    )
-    .bind(user.user_id)
-    .fetch_one(&state.pool)
-    .await?
-    .ok_or(AppError::BadRequest(
+    let user_doc = db::users(&state.db)
+        .find_one(doc! { "_id": user.user_id })
+        .await?
+        .ok_or(AppError::Unauthorized)?;
+
+    let hash = user_doc.password_hash.ok_or(AppError::BadRequest(
         "no password set on this account — use password reset to set one".into(),
     ))?;
 
@@ -115,16 +119,17 @@ pub async fn change_password(
     }
 
     let new_hash = password::hash_password(&req.new_password)?;
-    sqlx::query("UPDATE users SET password_hash = $1 WHERE id = $2")
-        .bind(&new_hash)
-        .bind(user.user_id)
-        .execute(&state.pool)
+    db::users(&state.db)
+        .update_one(
+            doc! { "_id": user.user_id },
+            doc! { "$set": { "password_hash": new_hash } },
+        )
         .await?;
 
-    session::rotate_security_stamp(&state.pool, user.user_id).await?;
+    session::rotate_security_stamp(&state.db, user.user_id).await?;
 
     audit::log_action(
-        &state.pool,
+        &state.db,
         Some(user.user_id),
         Some(user.user_id),
         audit::AuditAction::PasswordChanged,
@@ -152,10 +157,11 @@ pub async fn enable_2fa(
 
     let (secret, uri) = totp::generate_secret(&user.username)?;
 
-    sqlx::query("UPDATE users SET two_factor_secret = $1 WHERE id = $2")
-        .bind(&secret)
-        .bind(user.user_id)
-        .execute(&state.pool)
+    db::users(&state.db)
+        .update_one(
+            doc! { "_id": user.user_id },
+            doc! { "$set": { "two_factor_secret": &secret } },
+        )
         .await?;
 
     Ok(Json(Enable2FAResponse {
@@ -174,13 +180,12 @@ pub async fn confirm_2fa(
     user: SessionUser,
     Json(req): Json<Confirm2FARequest>,
 ) -> AppResult<Json<Confirm2FAResponse>> {
-    let secret = sqlx::query_scalar::<_, Option<String>>(
-        "SELECT two_factor_secret FROM users WHERE id = $1",
-    )
-    .bind(user.user_id)
-    .fetch_one(&state.pool)
-    .await?
-    .ok_or(AppError::BadRequest(
+    let user_doc = db::users(&state.db)
+        .find_one(doc! { "_id": user.user_id })
+        .await?
+        .ok_or(AppError::Unauthorized)?;
+
+    let secret = user_doc.two_factor_secret.ok_or(AppError::BadRequest(
         "no 2FA secret set — call enable-2fa first".into(),
     ))?;
 
@@ -188,15 +193,17 @@ pub async fn confirm_2fa(
         return Err(AppError::BadRequest("invalid 2FA code".into()));
     }
 
-    sqlx::query("UPDATE users SET two_factor_enabled = TRUE WHERE id = $1")
-        .bind(user.user_id)
-        .execute(&state.pool)
+    db::users(&state.db)
+        .update_one(
+            doc! { "_id": user.user_id },
+            doc! { "$set": { "two_factor_enabled": true } },
+        )
         .await?;
 
-    let recovery_codes = generate_recovery_codes(&state.pool, user.user_id).await?;
+    let recovery_codes = generate_recovery_codes(&state.db, user.user_id).await?;
 
     audit::log_action(
-        &state.pool,
+        &state.db,
         Some(user.user_id),
         Some(user.user_id),
         audit::AuditAction::AuthenticatorEnabled,
@@ -227,27 +234,28 @@ pub async fn disable_2fa(
         return Err(AppError::BadRequest("2FA is not enabled".into()));
     }
 
-    let secret = sqlx::query_scalar::<_, Option<String>>(
-        "SELECT two_factor_secret FROM users WHERE id = $1",
-    )
-    .bind(user.user_id)
-    .fetch_one(&state.pool)
-    .await?
-    .ok_or(AppError::BadRequest("no 2FA secret found".into()))?;
+    let user_doc = db::users(&state.db)
+        .find_one(doc! { "_id": user.user_id })
+        .await?
+        .ok_or(AppError::Unauthorized)?;
+
+    let secret = user_doc
+        .two_factor_secret
+        .ok_or(AppError::BadRequest("no 2FA secret found".into()))?;
 
     if !totp::verify_code(&secret, &req.code) {
         return Err(AppError::BadRequest("invalid 2FA code".into()));
     }
 
-    sqlx::query(
-        "UPDATE users SET two_factor_enabled = FALSE, two_factor_secret = NULL WHERE id = $1",
-    )
-    .bind(user.user_id)
-    .execute(&state.pool)
-    .await?;
+    db::users(&state.db)
+        .update_one(
+            doc! { "_id": user.user_id },
+            doc! { "$set": { "two_factor_enabled": false, "two_factor_secret": null } },
+        )
+        .await?;
 
     audit::log_action(
-        &state.pool,
+        &state.db,
         Some(user.user_id),
         Some(user.user_id),
         audit::AuditAction::AuthenticatorDisabled,
@@ -259,15 +267,11 @@ pub async fn disable_2fa(
     Ok(())
 }
 
-async fn generate_recovery_codes(pool: &sqlx::PgPool, user_id: Uuid) -> AppResult<Vec<String>> {
+async fn generate_recovery_codes(db: &Database, user_id: Uuid) -> AppResult<Vec<String>> {
     use rand::RngCore;
 
-    sqlx::query("DELETE FROM recovery_codes WHERE user_id = $1")
-        .bind(user_id)
-        .execute(pool)
-        .await?;
-
     let mut codes = Vec::with_capacity(10);
+    let mut entries = Vec::with_capacity(10);
     for _ in 0..10 {
         let mut bytes = [0u8; 5];
         rand::thread_rng().fill_bytes(&mut bytes);
@@ -275,14 +279,22 @@ async fn generate_recovery_codes(pool: &sqlx::PgPool, user_id: Uuid) -> AppResul
         let formatted = format!("{}-{}", &hex[..5], &hex[5..]);
         let hash = password::hash_password(&formatted)?;
 
-        sqlx::query("INSERT INTO recovery_codes (user_id, code_hash) VALUES ($1, $2)")
-            .bind(user_id)
-            .bind(&hash)
-            .execute(pool)
-            .await?;
-
+        entries.push(RecoveryCodeEntry {
+            code_hash: hash,
+            used: false,
+            created_at: Utc::now(),
+        });
         codes.push(formatted);
     }
+
+    let entries_bson = mongodb::bson::to_bson(&entries)
+        .map_err(|e| AppError::Internal(anyhow::anyhow!("bson serialize: {e}")))?;
+    db::users(db)
+        .update_one(
+            doc! { "_id": user_id },
+            doc! { "$set": { "recovery_codes": entries_bson } },
+        )
+        .await?;
 
     Ok(codes)
 }
@@ -301,14 +313,17 @@ pub async fn link_provider(
 
     let oauth_state = generate_oauth_state();
 
-    sqlx::query(
-        "INSERT INTO oauth_states (state, provider, link_user_id, expires_at) VALUES ($1, $2, $3, NOW() + INTERVAL '10 minutes')",
-    )
-    .bind(&oauth_state)
-    .bind(&provider)
-    .bind(user.user_id)
-    .execute(&state.pool)
-    .await?;
+    db::oauth_states(&state.db)
+        .insert_one(OAuthStateDoc {
+            id: None,
+            state: oauth_state.clone(),
+            provider: provider.clone(),
+            redirect_after: None,
+            link_user_id: Some(user.user_id),
+            expires_at: Utc::now() + Duration::minutes(10),
+            created_at: Utc::now(),
+        })
+        .await?;
 
     let authorize_url = build_authorize_url(&state.config, &provider, &oauth_state)?;
 
@@ -320,13 +335,13 @@ pub async fn unlink_provider(
     user: SessionUser,
     Path(provider): Path<String>,
 ) -> AppResult<()> {
-    let removed = queries::unlink_external_account(&state.pool, user.user_id, &provider).await?;
+    let removed = queries::unlink_external_account(&state.db, user.user_id, &provider).await?;
     if !removed {
         return Err(AppError::NotFound);
     }
 
     audit::log_action(
-        &state.pool,
+        &state.db,
         Some(user.user_id),
         Some(user.user_id),
         audit::AuditAction::ExternalAccountUnlinked,

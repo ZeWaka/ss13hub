@@ -1,11 +1,15 @@
 use axum::Json;
 use axum::extract::State;
+use chrono::{Duration, Utc};
+use mongodb::Database;
+use mongodb::bson::doc;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::audit;
 use crate::auth::extractors::SessionUser;
 use crate::auth::{password, session};
+use crate::db::{self, EmailConfirmationTokenDoc, PasswordResetTokenDoc, UserDoc};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 
@@ -68,37 +72,45 @@ pub async fn register(
     }
 
     let password_hash = password::hash_password(&req.password)?;
+    let user_id = Uuid::new_v4();
 
-    let user_id = sqlx::query_scalar::<_, Uuid>(
-        r#"
-        INSERT INTO users (username, email, password_hash)
-        VALUES ($1, $2, $3)
-        RETURNING id
-        "#,
-    )
-    .bind(&req.username)
-    .bind(&req.email)
-    .bind(&password_hash)
-    .fetch_one(&state.pool)
-    .await
-    .map_err(|e| match e {
-        sqlx::Error::Database(ref db_err) if db_err.is_unique_violation() => {
+    let user = UserDoc {
+        id: user_id,
+        username: req.username.clone(),
+        email: req.email.clone(),
+        password_hash: Some(password_hash),
+        email_confirmed: false,
+        two_factor_enabled: false,
+        two_factor_secret: None,
+        security_stamp: Uuid::new_v4(),
+        admin_locked: false,
+        admin_notes: String::new(),
+        last_username_change: None,
+        created_at: Utc::now(),
+        roles: Vec::new(),
+        recovery_codes: Vec::new(),
+        username_history: Vec::new(),
+    };
+
+    db::users(&state.db).insert_one(user).await.map_err(|e| {
+        if crate::error::is_duplicate_key(&e) {
             AppError::Conflict("username or email already taken".into())
+        } else {
+            AppError::Mongo(e)
         }
-        other => AppError::Sqlx(other),
     })?;
 
     let token = generate_random_token();
-    sqlx::query(
-        r#"
-        INSERT INTO email_confirmation_tokens (user_id, token, expires_at)
-        VALUES ($1, $2, NOW() + INTERVAL '24 hours')
-        "#,
-    )
-    .bind(user_id)
-    .bind(&token)
-    .execute(&state.pool)
-    .await?;
+    db::email_confirmation_tokens(&state.db)
+        .insert_one(EmailConfirmationTokenDoc {
+            id: None,
+            user_id,
+            token: token.clone(),
+            new_email: None,
+            expires_at: Utc::now() + Duration::hours(24),
+            consumed: false,
+        })
+        .await?;
 
     let public_url = &state.config.server.public_url;
     let confirm_url = format!("{public_url}/confirm-email?token={token}");
@@ -107,14 +119,16 @@ pub async fn register(
          Please confirm your email by clicking the link below:<br>\
          <a href=\"{confirm_url}\">{confirm_url}</a>"
     );
-    state.email_queue.send(
-        req.email.clone(),
-        "Confirm your SS13Hub account".into(),
-        body,
-    );
+    if let Err(e) = state
+        .email_sender
+        .send_email(&req.email, "Confirm your SS13Hub account", &body)
+        .await
+    {
+        tracing::error!(to = %req.email, error = %e, "failed to send confirmation email");
+    }
 
     audit::log_action(
-        &state.pool,
+        &state.db,
         Some(user_id),
         None,
         audit::AuditAction::Created,
@@ -147,18 +161,15 @@ pub async fn login(
     Json(req): Json<LoginRequest>,
 ) -> AppResult<Json<LoginResponse>> {
     tracing::info!(user = %req.username_or_email, "login attempt");
-    let user = sqlx::query_as::<_, UserAuthRow>(
-        r#"
-        SELECT id, username, email, password_hash, email_confirmed,
-               two_factor_enabled, two_factor_secret, admin_locked
-        FROM users
-        WHERE username = $1 OR email = $1
-        "#,
-    )
-    .bind(&req.username_or_email)
-    .fetch_optional(&state.pool)
-    .await?
-    .ok_or(AppError::Unauthorized)?;
+    let user = db::users(&state.db)
+        .find_one(doc! {
+            "$or": [
+                { "username": &req.username_or_email },
+                { "email": &req.username_or_email },
+            ],
+        })
+        .await?
+        .ok_or(AppError::Unauthorized)?;
 
     if user.admin_locked {
         return Err(AppError::Forbidden);
@@ -173,7 +184,7 @@ pub async fn login(
 
     if user.two_factor_enabled {
         if let Some(ref recovery_code) = req.recovery_code {
-            consume_recovery_code(&state.pool, user.id, recovery_code).await?;
+            consume_recovery_code(&state.db, user.id, recovery_code).await?;
         } else {
             let code = req.totp_code.as_deref().ok_or(AppError::Requires2FA)?;
             let secret = user
@@ -190,20 +201,17 @@ pub async fn login(
         return Err(AppError::BadRequest("email not confirmed".into()));
     }
 
-    let (token, expire_time) = session::create_session(
-        &state.pool,
-        user.id,
-        state.config.auth.session_lifetime_days,
-    )
-    .await?;
+    let (token, expire_time) =
+        session::create_session(&state.db, user.id, state.config.auth.session_lifetime_days)
+            .await?;
 
     audit::log_action(
-        &state.pool,
+        &state.db,
         Some(user.id),
         Some(user.id),
         audit::AuditAction::Login,
         serde_json::json!({}),
-        None, // TODO: extract IP from request
+        None,
     )
     .await?;
 
@@ -219,7 +227,7 @@ pub async fn login(
 
 pub async fn logout(State(state): State<AppState>, user: SessionUser) -> AppResult<()> {
     tracing::info!(user = %user.username, "logout");
-    session::invalidate_session(&state.pool, &user.token).await?;
+    session::invalidate_session(&state.db, &user.token).await?;
     Ok(())
 }
 
@@ -228,7 +236,7 @@ pub async fn refresh(
     user: SessionUser,
 ) -> AppResult<Json<LoginResponse>> {
     let (token, expire_time) = session::refresh_session(
-        &state.pool,
+        &state.db,
         &user.token,
         state.config.auth.session_lifetime_days,
     )
@@ -258,16 +266,10 @@ pub async fn auth_me(
     State(state): State<AppState>,
     user: SessionUser,
 ) -> AppResult<Json<AuthMeResponse>> {
-    let roles = sqlx::query_scalar::<_, String>(
-        r#"
-        SELECT r.name FROM user_roles ur
-        JOIN roles r ON r.id = ur.role_id
-        WHERE ur.user_id = $1
-        "#,
-    )
-    .bind(user.user_id)
-    .fetch_all(&state.pool)
-    .await?;
+    let user_doc = db::users(&state.db)
+        .find_one(doc! { "_id": user.user_id })
+        .await?
+        .ok_or(AppError::Unauthorized)?;
 
     Ok(Json(AuthMeResponse {
         user_id: user.user_id,
@@ -275,7 +277,7 @@ pub async fn auth_me(
         email: user.email,
         email_confirmed: user.email_confirmed,
         two_factor_enabled: user.two_factor_enabled,
-        roles,
+        roles: user_doc.roles,
     }))
 }
 
@@ -288,35 +290,36 @@ pub async fn confirm_email(
     State(state): State<AppState>,
     Json(req): Json<ConfirmEmailRequest>,
 ) -> AppResult<()> {
-    let row = sqlx::query_as::<_, TokenRow>(
-        r#"
-        SELECT id, user_id, new_email, consumed
-        FROM email_confirmation_tokens
-        WHERE token = $1 AND expires_at > NOW()
-        "#,
-    )
-    .bind(&req.token)
-    .fetch_optional(&state.pool)
-    .await?
-    .ok_or(AppError::BadRequest("invalid or expired token".into()))?;
+    let tokens = db::email_confirmation_tokens(&state.db);
+    let token_doc = tokens
+        .find_one(doc! {
+            "token": &req.token,
+            "expires_at": { "$gt": mongodb::bson::DateTime::from_chrono(Utc::now()) },
+        })
+        .await?
+        .ok_or(AppError::BadRequest("invalid or expired token".into()))?;
 
-    if row.consumed {
+    if token_doc.consumed {
         return Err(AppError::BadRequest("token already used".into()));
     }
 
-    sqlx::query("UPDATE email_confirmation_tokens SET consumed = TRUE WHERE id = $1")
-        .bind(row.id)
-        .execute(&state.pool)
+    tokens
+        .update_one(
+            doc! { "_id": token_doc.id },
+            doc! { "$set": { "consumed": true } },
+        )
         .await?;
 
-    if let Some(new_email) = row.new_email {
-        sqlx::query("UPDATE users SET email = $1 WHERE id = $2")
-            .bind(&new_email)
-            .execute(&state.pool)
+    if let Some(new_email) = token_doc.new_email {
+        db::users(&state.db)
+            .update_one(
+                doc! { "_id": token_doc.user_id },
+                doc! { "$set": { "email": &new_email } },
+            )
             .await?;
         audit::log_action(
-            &state.pool,
-            Some(row.user_id),
+            &state.db,
+            Some(token_doc.user_id),
             None,
             audit::AuditAction::EmailChanged,
             serde_json::json!({ "new_email": new_email }),
@@ -324,13 +327,15 @@ pub async fn confirm_email(
         )
         .await?;
     } else {
-        sqlx::query("UPDATE users SET email_confirmed = TRUE WHERE id = $1")
-            .bind(row.user_id)
-            .execute(&state.pool)
+        db::users(&state.db)
+            .update_one(
+                doc! { "_id": token_doc.user_id },
+                doc! { "$set": { "email_confirmed": true } },
+            )
             .await?;
         audit::log_action(
-            &state.pool,
-            Some(row.user_id),
+            &state.db,
+            Some(token_doc.user_id),
             None,
             audit::AuditAction::EmailConfirmed,
             serde_json::json!({}),
@@ -352,23 +357,21 @@ pub async fn forgot_password(
     Json(req): Json<ForgotPasswordRequest>,
 ) -> AppResult<()> {
     // Always return 200 to avoid leaking email existence
-    let user = sqlx::query_scalar::<_, Uuid>("SELECT id FROM users WHERE email = $1")
-        .bind(&req.email)
-        .fetch_optional(&state.pool)
+    let user = db::users(&state.db)
+        .find_one(doc! { "email": &req.email })
         .await?;
 
-    if let Some(user_id) = user {
+    if let Some(user) = user {
         let token = generate_random_token();
-        sqlx::query(
-            r#"
-            INSERT INTO password_reset_tokens (user_id, token, expires_at)
-            VALUES ($1, $2, NOW() + INTERVAL '1 hour')
-            "#,
-        )
-        .bind(user_id)
-        .bind(&token)
-        .execute(&state.pool)
-        .await?;
+        db::password_reset_tokens(&state.db)
+            .insert_one(PasswordResetTokenDoc {
+                id: None,
+                user_id: user.id,
+                token: token.clone(),
+                expires_at: Utc::now() + Duration::hours(1),
+                consumed: false,
+            })
+            .await?;
 
         let public_url = &state.config.server.public_url;
         let reset_url = format!("{public_url}/reset-password?token={token}");
@@ -378,9 +381,13 @@ pub async fn forgot_password(
              <a href=\"{reset_url}\">{reset_url}</a><br><br>\
              If you did not request this, you can ignore this email."
         );
-        state
-            .email_queue
-            .send(req.email.clone(), "SS13Hub Password Reset".into(), body);
+        if let Err(e) = state
+            .email_sender
+            .send_email(&req.email, "SS13Hub Password Reset", &body)
+            .await
+        {
+            tracing::error!(to = %req.email, error = %e, "failed to send password reset email");
+        }
     }
 
     Ok(())
@@ -403,40 +410,40 @@ pub async fn reset_password(
         )));
     }
 
-    let row = sqlx::query_as::<_, PasswordResetRow>(
-        r#"
-        SELECT id, user_id, consumed
-        FROM password_reset_tokens
-        WHERE token = $1 AND expires_at > NOW()
-        "#,
-    )
-    .bind(&req.token)
-    .fetch_optional(&state.pool)
-    .await?
-    .ok_or(AppError::BadRequest("invalid or expired token".into()))?;
+    let tokens = db::password_reset_tokens(&state.db);
+    let token_doc = tokens
+        .find_one(doc! {
+            "token": &req.token,
+            "expires_at": { "$gt": mongodb::bson::DateTime::from_chrono(Utc::now()) },
+        })
+        .await?
+        .ok_or(AppError::BadRequest("invalid or expired token".into()))?;
 
-    if row.consumed {
+    if token_doc.consumed {
         return Err(AppError::BadRequest("token already used".into()));
     }
 
     let password_hash = password::hash_password(&req.new_password)?;
 
-    sqlx::query("UPDATE password_reset_tokens SET consumed = TRUE WHERE id = $1")
-        .bind(row.id)
-        .execute(&state.pool)
+    tokens
+        .update_one(
+            doc! { "_id": token_doc.id },
+            doc! { "$set": { "consumed": true } },
+        )
         .await?;
 
-    sqlx::query("UPDATE users SET password_hash = $1 WHERE id = $2")
-        .bind(&password_hash)
-        .bind(row.user_id)
-        .execute(&state.pool)
+    db::users(&state.db)
+        .update_one(
+            doc! { "_id": token_doc.user_id },
+            doc! { "$set": { "password_hash": password_hash } },
+        )
         .await?;
 
-    session::rotate_security_stamp(&state.pool, row.user_id).await?;
+    session::rotate_security_stamp(&state.db, token_doc.user_id).await?;
 
     audit::log_action(
-        &state.pool,
-        Some(row.user_id),
+        &state.db,
+        Some(token_doc.user_id),
         None,
         audit::AuditAction::PasswordChanged,
         serde_json::json!({}),
@@ -447,35 +454,23 @@ pub async fn reset_password(
     Ok(())
 }
 
-async fn consume_recovery_code(
-    pool: &sqlx::PgPool,
-    user_id: Uuid,
-    code: &str,
-) -> AppResult<()> {
-    let rows = sqlx::query_as::<_, RecoveryCodeRow>(
-        "SELECT id, code_hash FROM recovery_codes WHERE user_id = $1 AND used = FALSE",
-    )
-    .bind(user_id)
-    .fetch_all(pool)
-    .await?;
+async fn consume_recovery_code(db: &Database, user_id: Uuid, code: &str) -> AppResult<()> {
+    let user = db::users(db)
+        .find_one(doc! { "_id": user_id })
+        .await?
+        .ok_or(AppError::Unauthorized)?;
 
-    for row in rows {
-        if password::verify_password(code, &row.code_hash) {
-            sqlx::query("UPDATE recovery_codes SET used = TRUE WHERE id = $1")
-                .bind(row.id)
-                .execute(pool)
+    for (idx, entry) in user.recovery_codes.iter().enumerate() {
+        if !entry.used && password::verify_password(code, &entry.code_hash) {
+            let path = format!("recovery_codes.{idx}.used");
+            db::users(db)
+                .update_one(doc! { "_id": user_id }, doc! { "$set": { path: true } })
                 .await?;
             return Ok(());
         }
     }
 
     Err(AppError::Unauthorized)
-}
-
-#[derive(sqlx::FromRow)]
-struct RecoveryCodeRow {
-    id: i64,
-    code_hash: String,
 }
 
 async fn verify_hcaptcha(secret: &str, token: &str) -> AppResult<()> {
@@ -506,32 +501,4 @@ fn generate_random_token() -> String {
     let mut bytes = [0u8; 48];
     rand::thread_rng().fill_bytes(&mut bytes);
     base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, bytes)
-}
-
-#[derive(sqlx::FromRow)]
-struct UserAuthRow {
-    id: Uuid,
-    username: String,
-    #[allow(dead_code)]
-    email: String,
-    password_hash: Option<String>,
-    email_confirmed: bool,
-    two_factor_enabled: bool,
-    two_factor_secret: Option<String>,
-    admin_locked: bool,
-}
-
-#[derive(sqlx::FromRow)]
-struct TokenRow {
-    id: i64,
-    user_id: Uuid,
-    new_email: Option<String>,
-    consumed: bool,
-}
-
-#[derive(sqlx::FromRow)]
-struct PasswordResetRow {
-    id: i64,
-    user_id: Uuid,
-    consumed: bool,
 }

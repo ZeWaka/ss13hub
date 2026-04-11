@@ -1,14 +1,15 @@
 mod helpers;
 
 use axum::http::StatusCode;
+use mongodb::bson::doc;
 use serde_json::json;
-use sqlx::PgPool;
 
 use helpers::*;
+use ss13hub::db;
 
-#[sqlx::test(migrations = "./migrations")]
-async fn get_profile(pool: PgPool) {
-    let app = test_app(pool);
+#[tokio::test]
+async fn get_profile() {
+    let (app, _db) = test_app().await;
     let (_uid, token) = register_and_login(&app, "alice", "alice@test.com", "password123").await;
 
     let (status, body) = get_auth(&app, "/api/account", &token).await;
@@ -18,9 +19,9 @@ async fn get_profile(pool: PgPool) {
     assert!(body["external_accounts"].is_array());
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn change_password_wrong_current(pool: PgPool) {
-    let app = test_app(pool);
+#[tokio::test]
+async fn change_password_wrong_current() {
+    let (app, _db) = test_app().await;
     let (_uid, token) = register_and_login(&app, "alice", "alice@test.com", "password123").await;
 
     let (status, _) = post_json_auth(
@@ -33,9 +34,9 @@ async fn change_password_wrong_current(pool: PgPool) {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn enable_2fa_returns_secret(pool: PgPool) {
-    let app = test_app(pool);
+#[tokio::test]
+async fn enable_2fa_returns_secret() {
+    let (app, _db) = test_app().await;
     let (_uid, token) = register_and_login(&app, "alice", "alice@test.com", "password123").await;
 
     let (status, body) = post_json_auth(&app, "/api/account/enable-2fa", json!(null), &token).await;
@@ -49,30 +50,34 @@ async fn enable_2fa_returns_secret(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn enable_2fa_twice_fails(pool: PgPool) {
-    let app = test_app(pool.clone());
+#[tokio::test]
+async fn enable_2fa_twice_fails() {
+    let (app, database) = test_app().await;
     let (uid, token) = register_and_login(&app, "alice", "alice@test.com", "password123").await;
 
-    sqlx::query(
-        "UPDATE users SET two_factor_enabled = TRUE, two_factor_secret = 'JBSWY3DPEHPK3PXP' WHERE id = $1::uuid",
-    )
-    .bind(&uid)
-    .execute(&pool)
-    .await
-    .unwrap();
+    let user_uuid: uuid::Uuid = uid.parse().unwrap();
+    db::users(&database)
+        .update_one(
+            doc! { "_id": user_uuid },
+            doc! { "$set": {
+                "two_factor_enabled": true,
+                "two_factor_secret": "JBSWY3DPEHPK3PXP",
+            } },
+        )
+        .await
+        .unwrap();
 
     let (status, _) = post_json_auth(&app, "/api/account/enable-2fa", json!(null), &token).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn admin_lock_user(pool: PgPool) {
-    let app = test_app(pool.clone());
+#[tokio::test]
+async fn admin_lock_user() {
+    let (app, database) = test_app().await;
 
     let (admin_uid, admin_token) =
         register_and_login(&app, "admin", "admin@test.com", "password123").await;
-    grant_role(&pool, &admin_uid, "SysAdmin").await;
+    grant_role(&database, &admin_uid, "SysAdmin").await;
 
     let (target_uid, target_token) =
         register_and_login(&app, "target", "target@test.com", "password123").await;
@@ -98,39 +103,38 @@ async fn admin_lock_user(pool: PgPool) {
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn admin_forbidden_without_role(pool: PgPool) {
-    let app = test_app(pool);
+#[tokio::test]
+async fn admin_forbidden_without_role() {
+    let (app, _db) = test_app().await;
     let (_uid, token) = register_and_login(&app, "alice", "alice@test.com", "password123").await;
 
     let (status, _) = get_auth(&app, "/api/admin/users", &token).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn admin_list_users(pool: PgPool) {
-    let app = test_app(pool.clone());
+#[tokio::test]
+async fn admin_list_users() {
+    let (app, database) = test_app().await;
 
     let (admin_uid, admin_token) =
         register_and_login(&app, "admin", "admin@test.com", "password123").await;
-    grant_role(&pool, &admin_uid, "SysAdmin").await;
+    grant_role(&database, &admin_uid, "SysAdmin").await;
 
     register_user(&app, "alice", "alice@test.com", "password123").await;
     register_user(&app, "bob", "bob@test.com", "password123").await;
 
     let (status, body) = get_auth(&app, "/api/admin/users", &admin_token).await;
     assert_eq!(status, StatusCode::OK);
-    // Should have 3 users (admin + alice + bob)
     assert_eq!(body.as_array().unwrap().len(), 3);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn admin_search_users(pool: PgPool) {
-    let app = test_app(pool.clone());
+#[tokio::test]
+async fn admin_search_users() {
+    let (app, database) = test_app().await;
 
     let (admin_uid, admin_token) =
         register_and_login(&app, "admin", "admin@test.com", "password123").await;
-    grant_role(&pool, &admin_uid, "SysAdmin").await;
+    grant_role(&database, &admin_uid, "SysAdmin").await;
 
     register_user(&app, "alice", "alice@test.com", "password123").await;
     register_user(&app, "bob", "bob@test.com", "password123").await;
@@ -141,13 +145,13 @@ async fn admin_search_users(pool: PgPool) {
     assert_eq!(body[0]["username"], "alice");
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn admin_get_user_detail(pool: PgPool) {
-    let app = test_app(pool.clone());
+#[tokio::test]
+async fn admin_get_user_detail() {
+    let (app, database) = test_app().await;
 
     let (admin_uid, admin_token) =
         register_and_login(&app, "admin", "admin@test.com", "password123").await;
-    grant_role(&pool, &admin_uid, "SysAdmin").await;
+    grant_role(&database, &admin_uid, "SysAdmin").await;
 
     let target_uid = register_user(&app, "alice", "alice@test.com", "password123").await;
 
@@ -164,13 +168,13 @@ async fn admin_get_user_detail(pool: PgPool) {
     assert!(body["username_history"].is_array());
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn admin_set_notes(pool: PgPool) {
-    let app = test_app(pool.clone());
+#[tokio::test]
+async fn admin_set_notes() {
+    let (app, database) = test_app().await;
 
     let (admin_uid, admin_token) =
         register_and_login(&app, "admin", "admin@test.com", "password123").await;
-    grant_role(&pool, &admin_uid, "SysAdmin").await;
+    grant_role(&database, &admin_uid, "SysAdmin").await;
 
     let target_uid = register_user(&app, "alice", "alice@test.com", "password123").await;
 
@@ -192,13 +196,13 @@ async fn admin_set_notes(pool: PgPool) {
     assert_eq!(body["user"]["admin_notes"], "Suspicious activity observed");
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn admin_add_and_remove_role(pool: PgPool) {
-    let app = test_app(pool.clone());
+#[tokio::test]
+async fn admin_add_and_remove_role() {
+    let (app, database) = test_app().await;
 
     let (admin_uid, admin_token) =
         register_and_login(&app, "admin", "admin@test.com", "password123").await;
-    grant_role(&pool, &admin_uid, "SysAdmin").await;
+    grant_role(&database, &admin_uid, "SysAdmin").await;
 
     let target_uid = register_user(&app, "alice", "alice@test.com", "password123").await;
 
@@ -243,15 +247,14 @@ async fn admin_add_and_remove_role(pool: PgPool) {
     assert!(body["roles"].as_array().unwrap().is_empty());
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn admin_audit_logs(pool: PgPool) {
-    let app = test_app(pool.clone());
+#[tokio::test]
+async fn admin_audit_logs() {
+    let (app, database) = test_app().await;
 
     let (admin_uid, admin_token) =
         register_and_login(&app, "admin", "admin@test.com", "password123").await;
-    grant_role(&pool, &admin_uid, "SysAdmin").await;
+    grant_role(&database, &admin_uid, "SysAdmin").await;
 
-    // Some activity has happened (register + login), so logs should exist
     let (status, body) = get_auth(&app, "/api/admin/audit-logs", &admin_token).await;
     assert_eq!(status, StatusCode::OK);
     let logs = body.as_array().unwrap();
@@ -264,13 +267,13 @@ async fn admin_audit_logs(pool: PgPool) {
     assert!(has_login);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn admin_audit_logs_by_user(pool: PgPool) {
-    let app = test_app(pool.clone());
+#[tokio::test]
+async fn admin_audit_logs_by_user() {
+    let (app, database) = test_app().await;
 
     let (admin_uid, admin_token) =
         register_and_login(&app, "admin", "admin@test.com", "password123").await;
-    grant_role(&pool, &admin_uid, "SysAdmin").await;
+    grant_role(&database, &admin_uid, "SysAdmin").await;
 
     let target_uid = register_user(&app, "alice", "alice@test.com", "password123").await;
 
@@ -287,23 +290,23 @@ async fn admin_audit_logs_by_user(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn server_hub_admin_can_list_users(pool: PgPool) {
-    let app = test_app(pool.clone());
+#[tokio::test]
+async fn server_hub_admin_can_list_users() {
+    let (app, database) = test_app().await;
 
     let (uid, token) = register_and_login(&app, "hubadmin", "hub@test.com", "password123").await;
-    grant_role(&pool, &uid, "ServerHubAdmin").await;
+    grant_role(&database, &uid, "ServerHubAdmin").await;
 
     let (status, _) = get_auth(&app, "/api/admin/users", &token).await;
     assert_eq!(status, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn server_hub_admin_cannot_lock(pool: PgPool) {
-    let app = test_app(pool.clone());
+#[tokio::test]
+async fn server_hub_admin_cannot_lock() {
+    let (app, database) = test_app().await;
 
     let (uid, token) = register_and_login(&app, "hubadmin", "hub@test.com", "password123").await;
-    grant_role(&pool, &uid, "ServerHubAdmin").await;
+    grant_role(&database, &uid, "ServerHubAdmin").await;
 
     let target_uid = register_user(&app, "alice", "alice@test.com", "password123").await;
 

@@ -1,7 +1,3 @@
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
-use serde_json::json;
-
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
     #[error("{0}")]
@@ -17,13 +13,35 @@ pub enum AppError {
     #[error("requires 2fa")]
     Requires2FA,
     #[error(transparent)]
-    Sqlx(#[from] sqlx::Error),
+    Mongo(#[from] mongodb::error::Error),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
 }
 
-impl IntoResponse for AppError {
-    fn into_response(self) -> Response {
+impl AppError {
+    pub fn is_duplicate_key(&self) -> bool {
+        match self {
+            AppError::Mongo(e) => is_duplicate_key(e),
+            _ => false,
+        }
+    }
+}
+
+pub fn is_duplicate_key(e: &mongodb::error::Error) -> bool {
+    use mongodb::error::{ErrorKind, WriteFailure};
+    match e.kind.as_ref() {
+        ErrorKind::Write(WriteFailure::WriteError(we)) => we.code == 11000,
+        ErrorKind::BulkWrite(bwe) => bwe.write_errors.values().any(|we| we.code == 11000),
+        _ => false,
+    }
+}
+
+#[cfg(feature = "api")]
+impl axum::response::IntoResponse for AppError {
+    fn into_response(self) -> axum::response::Response {
+        use axum::http::StatusCode;
+        use serde_json::json;
+
         let (status, message) = match &self {
             AppError::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg.clone()),
             AppError::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized".into()),
@@ -34,7 +52,7 @@ impl IntoResponse for AppError {
                 let body = json!({ "requires_2fa": true });
                 return (StatusCode::UNAUTHORIZED, axum::Json(body)).into_response();
             }
-            AppError::Sqlx(e) => {
+            AppError::Mongo(e) => {
                 tracing::error!(error = %e, "database error");
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,

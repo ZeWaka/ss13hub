@@ -2,6 +2,7 @@ use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, Query, State};
 use axum::http::HeaderMap;
+use mongodb::bson::doc;
 use rand::RngCore;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -9,6 +10,7 @@ use std::net::SocketAddr;
 use uuid::Uuid;
 
 use crate::auth::extractors::SessionUser;
+use crate::db;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 
@@ -33,18 +35,16 @@ use super::queries;
 
 /// Extract the real client IP, preferring X-Forwarded-For / X-Real-IP over ConnectInfo.
 fn real_ip(headers: &HeaderMap, connect_addr: SocketAddr) -> std::net::IpAddr {
-    // X-Forwarded-For can contain multiple IPs; the first is the original client
-    if let Some(forwarded) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
-        if let Some(first) = forwarded.split(',').next() {
-            if let Ok(ip) = first.trim().parse::<std::net::IpAddr>() {
-                return ip;
-            }
-        }
+    if let Some(forwarded) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok())
+        && let Some(first) = forwarded.split(',').next()
+        && let Ok(ip) = first.trim().parse::<std::net::IpAddr>()
+    {
+        return ip;
     }
-    if let Some(real_ip) = headers.get("x-real-ip").and_then(|v| v.to_str().ok()) {
-        if let Ok(ip) = real_ip.trim().parse::<std::net::IpAddr>() {
-            return ip;
-        }
+    if let Some(real_ip) = headers.get("x-real-ip").and_then(|v| v.to_str().ok())
+        && let Ok(ip) = real_ip.trim().parse::<std::net::IpAddr>()
+    {
+        return ip;
     }
     connect_addr.ip()
 }
@@ -73,13 +73,9 @@ pub async fn handshake(
         version = ?query.version,
         "server handshake"
     );
-    let server_id = queries::register_or_get_server(
-        &state.pool,
-        client_ip,
-        query.port,
-        query.version.as_deref(),
-    )
-    .await?;
+    let server_id =
+        queries::register_or_get_server(&state.db, client_ip, query.port, query.version.as_deref())
+            .await?;
 
     tracing::info!(
         ip = %client_ip,
@@ -98,8 +94,6 @@ pub struct HeartbeatQuery {
     pub port: i32,
 }
 
-/// Lightweight liveness ping from a game server. Resets the missed-poll
-/// counter and re-activates the server if it was delisted.
 pub async fn heartbeat(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -108,7 +102,7 @@ pub async fn heartbeat(
 ) -> AppResult<()> {
     let client_ip = real_ip(&headers, addr);
     tracing::debug!(ip = %client_ip, port = query.port, "heartbeat");
-    queries::mark_heartbeat(&state.pool, client_ip, query.port).await?;
+    queries::mark_heartbeat(&state.db, client_ip, query.port).await?;
     Ok(())
 }
 
@@ -120,13 +114,9 @@ pub struct AuthenticateRequest {
 
 #[derive(Serialize)]
 pub struct AuthenticateResponse {
-    /// The BYOND ckey (provider_user_id from BAB), or null if no BYOND account linked.
     pub ckey: Option<String>,
-    /// The BYOND display key (provider_username from BAB), or null if no BYOND account linked.
     pub key: Option<String>,
-    /// The SS13Hub username.
     pub username: String,
-    /// Account creation timestamp.
     pub created_at: chrono::DateTime<chrono::Utc>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hwid: Option<String>,
@@ -145,7 +135,7 @@ pub async fn authenticate(
         .parse()
         .map_err(|_| AppError::BadRequest("invalid server_id".into()))?;
 
-    let ticket = queries::consume_auth_ticket(&state.pool, &req.auth_ticket)
+    let ticket = queries::consume_auth_ticket(&state.db, &req.auth_ticket)
         .await?
         .ok_or_else(|| {
             tracing::warn!(server_id = %req.server_id, "authenticate failed: invalid or expired ticket");
@@ -161,32 +151,28 @@ pub async fn authenticate(
         return Err(AppError::Forbidden);
     }
 
-    let user_row =
-        sqlx::query_as::<_, UserAuthRow>("SELECT username, created_at FROM users WHERE id = $1")
-            .bind(ticket.user_id)
-            .fetch_one(&state.pool)
-            .await?;
+    let user = db::users(&state.db)
+        .find_one(doc! { "_id": ticket.user_id })
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let username = user.username;
+    let created_at = user.created_at;
 
-    let username = user_row.username;
-    let created_at = user_row.created_at;
-
-    let bab_account = sqlx::query_as::<_, BabAccountRow>(
-        "SELECT provider_user_id, provider_username FROM external_accounts WHERE user_id = $1 AND provider = 'bab'",
-    )
-    .bind(ticket.user_id)
-    .fetch_optional(&state.pool)
-    .await?;
+    let bab_account = db::external_accounts(&state.db)
+        .find_one(doc! { "user_id": ticket.user_id, "provider": "bab" })
+        .await?;
 
     let ckey = bab_account.as_ref().map(|a| a.provider_user_id.clone());
     let key = bab_account.and_then(|a| a.provider_username);
 
     // Look up the anonymized HWID value to send to the game server
     let hwid = if let Some(hwid_id) = ticket.hwid_id {
-        sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM hwids WHERE id = $1")
-            .bind(hwid_id)
-            .fetch_optional(&state.pool)
+        db::hwids(&state.db)
+            .find_one(doc! { "_id": hwid_id })
             .await?
-            .map(|bytes| base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes))
+            .map(|h| {
+                base64::Engine::encode(&base64::engine::general_purpose::STANDARD, h.value.bytes)
+            })
     } else {
         None
     };
@@ -230,26 +216,24 @@ pub async fn join(
         "join request"
     );
 
-    let server_id =
-        sqlx::query_scalar::<_, Uuid>("SELECT id FROM servers WHERE id = $1 AND active = TRUE")
-            .bind(req.server_id)
-            .fetch_optional(&state.pool)
-            .await?
-            .ok_or_else(|| {
-                tracing::warn!(
-                    user = %user.username,
-                    server_id = %req.server_id,
-                    "join failed: server not found"
-                );
-                AppError::NotFound
-            })?;
+    let server = db::servers(&state.db)
+        .find_one(doc! { "_id": req.server_id, "active": true })
+        .await?
+        .ok_or_else(|| {
+            tracing::warn!(
+                user = %user.username,
+                server_id = %req.server_id,
+                "join failed: server not found"
+            );
+            AppError::NotFound
+        })?;
 
     let hwid_id = if let Some(ref hwid_b64) = req.hwid {
         let hwid_bytes =
             base64::Engine::decode(&base64::engine::general_purpose::STANDARD, hwid_b64)
                 .map_err(|_| AppError::BadRequest("invalid hwid encoding".into()))?;
 
-        Some(super::hwid::get_or_add_hwid(&state.pool, user.user_id, &hwid_bytes).await?)
+        Some(super::hwid::get_or_add_hwid(&state.db, user.user_id, &hwid_bytes).await?)
     } else {
         None
     };
@@ -262,9 +246,9 @@ pub async fn join(
     );
 
     queries::create_auth_ticket(
-        &state.pool,
+        &state.db,
         user.user_id,
-        server_id,
+        server.id,
         &ticket,
         state.config.auth.ticket_lifetime_secs as i64,
         hwid_id,
@@ -285,7 +269,7 @@ pub struct ServerListEntry {
 }
 
 pub async fn list_servers(State(state): State<AppState>) -> AppResult<Json<Vec<ServerListEntry>>> {
-    let servers = queries::get_active_servers(&state.pool).await?;
+    let servers = queries::get_active_servers(&state.db).await?;
 
     let listing: Vec<ServerListEntry> = servers
         .into_iter()
@@ -303,7 +287,7 @@ pub async fn list_servers(State(state): State<AppState>) -> AppResult<Json<Vec<S
             let address = status
                 .connection_address
                 .clone()
-                .unwrap_or_else(|| format!("{}:{}", server.address.ip(), server.port));
+                .unwrap_or_else(|| format!("{}:{}", server.address, server.port));
 
             Some(ServerListEntry {
                 id: server.id,
@@ -315,16 +299,4 @@ pub async fn list_servers(State(state): State<AppState>) -> AppResult<Json<Vec<S
         .collect();
 
     Ok(Json(listing))
-}
-
-#[derive(sqlx::FromRow)]
-struct UserAuthRow {
-    username: String,
-    created_at: chrono::DateTime<chrono::Utc>,
-}
-
-#[derive(sqlx::FromRow)]
-struct BabAccountRow {
-    provider_user_id: String,
-    provider_username: Option<String>,
 }

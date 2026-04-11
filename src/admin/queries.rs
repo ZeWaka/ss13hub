@@ -1,10 +1,13 @@
 use chrono::{DateTime, Utc};
-use sqlx::PgPool;
+use futures_util::TryStreamExt;
+use mongodb::Database;
+use mongodb::bson::{Bson, Document, Regex, doc};
 use uuid::Uuid;
 
+use crate::db::{self, ServerDoc, UserDoc};
 use crate::error::AppResult;
 
-#[derive(sqlx::FromRow, serde::Serialize)]
+#[derive(serde::Serialize)]
 pub struct UserListRow {
     pub id: Uuid,
     pub username: String,
@@ -14,46 +17,51 @@ pub struct UserListRow {
     pub created_at: DateTime<Utc>,
 }
 
+impl From<UserDoc> for UserListRow {
+    fn from(u: UserDoc) -> Self {
+        Self {
+            id: u.id,
+            username: u.username,
+            email: u.email,
+            email_confirmed: u.email_confirmed,
+            admin_locked: u.admin_locked,
+            created_at: u.created_at,
+        }
+    }
+}
+
 pub async fn list_users(
-    pool: &PgPool,
+    db: &Database,
     search: Option<&str>,
     limit: i64,
     offset: i64,
 ) -> AppResult<Vec<UserListRow>> {
-    let users = if let Some(q) = search {
-        let pattern = format!("%{q}%");
-        sqlx::query_as::<_, UserListRow>(
-            r#"
-            SELECT id, username, email, email_confirmed, admin_locked, created_at
-            FROM users
-            WHERE username ILIKE $1 OR email ILIKE $1
-            ORDER BY created_at DESC
-            LIMIT $2 OFFSET $3
-            "#,
-        )
-        .bind(&pattern)
-        .bind(limit)
-        .bind(offset)
-        .fetch_all(pool)
-        .await?
+    let filter: Document = if let Some(q) = search {
+        let rx = Bson::RegularExpression(Regex {
+            pattern: regex::escape(q),
+            options: "i".into(),
+        });
+        doc! {
+            "$or": [
+                { "username": rx.clone() },
+                { "email": rx },
+            ],
+        }
     } else {
-        sqlx::query_as::<_, UserListRow>(
-            r#"
-            SELECT id, username, email, email_confirmed, admin_locked, created_at
-            FROM users
-            ORDER BY created_at DESC
-            LIMIT $1 OFFSET $2
-            "#,
-        )
-        .bind(limit)
-        .bind(offset)
-        .fetch_all(pool)
-        .await?
+        Document::new()
     };
-    Ok(users)
+
+    let cursor = db::users(db)
+        .find(filter)
+        .sort(doc! { "created_at": -1 })
+        .skip(offset.max(0) as u64)
+        .limit(limit.max(0))
+        .await?;
+    let users: Vec<UserDoc> = cursor.try_collect().await?;
+    Ok(users.into_iter().map(Into::into).collect())
 }
 
-#[derive(sqlx::FromRow, serde::Serialize)]
+#[derive(serde::Serialize)]
 pub struct UserDetailRow {
     pub id: Uuid,
     pub username: String,
@@ -66,73 +74,68 @@ pub struct UserDetailRow {
     pub last_username_change: Option<DateTime<Utc>>,
 }
 
-pub async fn get_user_detail(pool: &PgPool, user_id: Uuid) -> AppResult<Option<UserDetailRow>> {
-    let user = sqlx::query_as::<_, UserDetailRow>(
-        r#"
-        SELECT id, username, email, email_confirmed, two_factor_enabled,
-               admin_locked, admin_notes, created_at, last_username_change
-        FROM users WHERE id = $1
-        "#,
-    )
-    .bind(user_id)
-    .fetch_optional(pool)
-    .await?;
-    Ok(user)
+impl From<UserDoc> for UserDetailRow {
+    fn from(u: UserDoc) -> Self {
+        Self {
+            id: u.id,
+            username: u.username,
+            email: u.email,
+            email_confirmed: u.email_confirmed,
+            two_factor_enabled: u.two_factor_enabled,
+            admin_locked: u.admin_locked,
+            admin_notes: u.admin_notes,
+            created_at: u.created_at,
+            last_username_change: u.last_username_change,
+        }
+    }
 }
 
-#[derive(sqlx::FromRow, serde::Serialize)]
+pub async fn get_user_detail(db: &Database, user_id: Uuid) -> AppResult<Option<UserDetailRow>> {
+    let user = db::users(db).find_one(doc! { "_id": user_id }).await?;
+    Ok(user.map(Into::into))
+}
+
+#[derive(serde::Serialize)]
 pub struct RoleRow {
     pub name: String,
 }
 
-pub async fn get_user_roles(pool: &PgPool, user_id: Uuid) -> AppResult<Vec<RoleRow>> {
-    let roles = sqlx::query_as::<_, RoleRow>(
-        r#"
-        SELECT r.name
-        FROM user_roles ur
-        JOIN roles r ON r.id = ur.role_id
-        WHERE ur.user_id = $1
-        "#,
-    )
-    .bind(user_id)
-    .fetch_all(pool)
-    .await?;
-    Ok(roles)
+pub async fn get_user_roles(db: &Database, user_id: Uuid) -> AppResult<Vec<RoleRow>> {
+    let user = db::users(db).find_one(doc! { "_id": user_id }).await?;
+    Ok(user
+        .map(|u| u.roles.into_iter().map(|name| RoleRow { name }).collect())
+        .unwrap_or_default())
 }
 
-pub async fn add_role(pool: &PgPool, user_id: Uuid, role_name: &str) -> AppResult<bool> {
-    let result = sqlx::query(
-        r#"
-        INSERT INTO user_roles (user_id, role_id)
-        SELECT $1, id FROM roles WHERE name = $2
-        ON CONFLICT DO NOTHING
-        "#,
-    )
-    .bind(user_id)
-    .bind(role_name)
-    .execute(pool)
-    .await?;
-    Ok(result.rows_affected() > 0)
+const VALID_ROLES: &[&str] = &["SysAdmin", "ServerHubAdmin"];
+
+pub async fn add_role(db: &Database, user_id: Uuid, role_name: &str) -> AppResult<bool> {
+    if !VALID_ROLES.contains(&role_name) {
+        return Ok(false);
+    }
+    let result = db::users(db)
+        .update_one(
+            doc! { "_id": user_id },
+            doc! { "$addToSet": { "roles": role_name } },
+        )
+        .await?;
+    Ok(result.modified_count > 0)
 }
 
-pub async fn remove_role(pool: &PgPool, user_id: Uuid, role_name: &str) -> AppResult<bool> {
-    let result = sqlx::query(
-        r#"
-        DELETE FROM user_roles
-        WHERE user_id = $1 AND role_id = (SELECT id FROM roles WHERE name = $2)
-        "#,
-    )
-    .bind(user_id)
-    .bind(role_name)
-    .execute(pool)
-    .await?;
-    Ok(result.rows_affected() > 0)
+pub async fn remove_role(db: &Database, user_id: Uuid, role_name: &str) -> AppResult<bool> {
+    let result = db::users(db)
+        .update_one(
+            doc! { "_id": user_id },
+            doc! { "$pull": { "roles": role_name } },
+        )
+        .await?;
+    Ok(result.modified_count > 0)
 }
 
-#[derive(sqlx::FromRow, serde::Serialize)]
+#[derive(serde::Serialize)]
 pub struct ServerListRow {
     pub id: Uuid,
-    pub address: ipnetwork::IpNetwork,
+    pub address: String,
     pub port: i32,
     pub version: Option<String>,
     pub last_heartbeat: DateTime<Utc>,
@@ -144,11 +147,29 @@ pub struct ServerListRow {
     pub consecutive_poll_failures: i32,
 }
 
-pub async fn list_servers(pool: &PgPool) -> AppResult<Vec<ServerListRow>> {
-    let servers = sqlx::query_as::<_, ServerListRow>(
-        "SELECT id, address, port, version, last_heartbeat, active, source, status, last_status_update, created_at, consecutive_poll_failures FROM servers ORDER BY active DESC, last_heartbeat DESC",
-    )
-    .fetch_all(pool)
-    .await?;
-    Ok(servers)
+impl From<ServerDoc> for ServerListRow {
+    fn from(s: ServerDoc) -> Self {
+        Self {
+            id: s.id,
+            address: s.address,
+            port: s.port,
+            version: s.version,
+            last_heartbeat: s.last_heartbeat,
+            active: s.active,
+            source: s.source,
+            status: s.status,
+            last_status_update: s.last_status_update,
+            created_at: s.created_at,
+            consecutive_poll_failures: s.consecutive_poll_failures,
+        }
+    }
+}
+
+pub async fn list_servers(db: &Database) -> AppResult<Vec<ServerListRow>> {
+    let cursor = db::servers(db)
+        .find(doc! {})
+        .sort(doc! { "active": -1, "last_heartbeat": -1 })
+        .await?;
+    let servers: Vec<ServerDoc> = cursor.try_collect().await?;
+    Ok(servers.into_iter().map(Into::into).collect())
 }

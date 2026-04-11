@@ -1,14 +1,11 @@
 services:
   hub-db:
-    image: postgres:16-alpine
-    environment:
-      POSTGRES_USER: ss13hub
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-ss13hub}
-      POSTGRES_DB: ss13hub
+    image: mongo:7
+    command: ["mongod", "--bind_ip_all"]
     volumes:
-      - hub-pgdata:/var/lib/postgresql/data
+      - hub-mongodata:/data/db
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ss13hub"]
+      test: ["CMD-SHELL", "mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok' | grep -q 1"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -22,7 +19,8 @@ services:
       - "${HUB_PORT:-3000}:3000"
     environment:
       SS13HUB_CONFIG: /app/config.toml
-      SS13HUB_DATABASE__URL: postgres://ss13hub:${DB_PASSWORD:-ss13hub}@hub-db/ss13hub
+      SS13HUB_DATABASE__URL: mongodb://hub-db:27017/?directConnection=true
+      SS13HUB_DATABASE__NAME: ss13hub
     volumes:
       - ./config.toml:/app/config.toml:ro
     healthcheck:
@@ -36,4 +34,4 @@ services:
         order: start-first
 
 volumes:
-  hub-pgdata:
+  hub-mongodata:

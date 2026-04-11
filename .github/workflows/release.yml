@@ -1,0 +1,108 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_TARGET: x86_64-unknown-linux-musl
+
+jobs:
+  build:
+    name: Build ${{ matrix.target.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - name: ss13hub-api
+            bin: ss13hub
+            features: api
+            deploy_dir: api
+          - name: ss13hub-job-ip-purge
+            bin: job-ip-purge
+            features: job-ip-purge
+            deploy_dir: job-ip-purge
+          - name: ss13hub-job-topic-poll
+            bin: job-topic-poll
+            features: job-topic-poll
+            deploy_dir: job-topic-poll
+          - name: ss13hub-job-scraper-sync
+            bin: job-scraper-sync
+            features: job-scraper-sync
+            deploy_dir: job-scraper-sync
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install musl toolchain
+        run: |
+          rustup target add ${{ env.RUST_TARGET }}
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+
+      - name: Restore Rust cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: release-${{ runner.os }}-${{ env.RUST_TARGET }}-${{ matrix.target.name }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            release-${{ runner.os }}-${{ env.RUST_TARGET }}-${{ matrix.target.name }}-
+            release-${{ runner.os }}-${{ env.RUST_TARGET }}-
+
+      - name: Build
+        run: |
+          cargo build \
+            --release \
+            --target ${{ env.RUST_TARGET }} \
+            --no-default-features \
+            --features ${{ matrix.target.features }} \
+            --bin ${{ matrix.target.bin }}
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          STAGING="pkg/${{ matrix.target.name }}"
+          mkdir -p "$STAGING"
+          cp "target/${{ env.RUST_TARGET }}/release/${{ matrix.target.bin }}" "$STAGING/"
+          cp -r "deploy/azure/${{ matrix.target.deploy_dir }}/." "$STAGING/"
+          ( cd pkg && zip -r "../${{ matrix.target.name }}.zip" "${{ matrix.target.name }}" )
+          ls -la "${{ matrix.target.name }}.zip"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target.name }}
+          path: ${{ matrix.target.name }}.zip
+          retention-days: 30
+          if-no-files-found: error
+
+  release:
+    name: Attach to GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*.zip
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          fail_on_unmatched_files: true

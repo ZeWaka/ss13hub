@@ -1,8 +1,10 @@
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
-use sqlx::PgPool;
+use mongodb::Database;
+use mongodb::bson::doc;
 use uuid::Uuid;
 
+use crate::db;
 use crate::error::AppError;
 use crate::state::AppState;
 
@@ -38,7 +40,7 @@ where
             .strip_prefix("SS13Auth ")
             .ok_or(AppError::Unauthorized)?;
 
-        let session = super::session::validate_session(&app_state.pool, token).await?;
+        let session = super::session::validate_session(&app_state.db, token).await?;
 
         Ok(SessionUser {
             user_id: session.user_id,
@@ -54,22 +56,11 @@ where
 
 use axum::extract::FromRef;
 
-/// Middleware guard that requires the user to have a specific role.
-/// Use as a handler wrapper, not an extractor.
-pub async fn require_role(pool: &PgPool, user_id: Uuid, role_name: &str) -> Result<(), AppError> {
-    let has_role = sqlx::query_scalar::<_, bool>(
-        r#"
-        SELECT EXISTS(
-            SELECT 1 FROM user_roles ur
-            JOIN roles r ON r.id = ur.role_id
-            WHERE ur.user_id = $1 AND r.name = $2
-        )
-        "#,
-    )
-    .bind(user_id)
-    .bind(role_name)
-    .fetch_one(pool)
-    .await?;
+pub async fn require_role(db: &Database, user_id: Uuid, role_name: &str) -> Result<(), AppError> {
+    let has_role = db::users(db)
+        .find_one(doc! { "_id": user_id, "roles": role_name })
+        .await?
+        .is_some();
 
     if has_role {
         Ok(())
@@ -79,24 +70,19 @@ pub async fn require_role(pool: &PgPool, user_id: Uuid, role_name: &str) -> Resu
 }
 
 /// Check that user has SysAdmin role.
-pub async fn require_sys_admin(pool: &PgPool, user_id: Uuid) -> Result<(), AppError> {
-    require_role(pool, user_id, "SysAdmin").await
+pub async fn require_sys_admin(db: &Database, user_id: Uuid) -> Result<(), AppError> {
+    require_role(db, user_id, "SysAdmin").await
 }
 
 /// Check that user has SysAdmin OR ServerHubAdmin role.
-pub async fn require_any_hub_admin(pool: &PgPool, user_id: Uuid) -> Result<(), AppError> {
-    let has_role = sqlx::query_scalar::<_, bool>(
-        r#"
-        SELECT EXISTS(
-            SELECT 1 FROM user_roles ur
-            JOIN roles r ON r.id = ur.role_id
-            WHERE ur.user_id = $1 AND r.name IN ('SysAdmin', 'ServerHubAdmin')
-        )
-        "#,
-    )
-    .bind(user_id)
-    .fetch_one(pool)
-    .await?;
+pub async fn require_any_hub_admin(db: &Database, user_id: Uuid) -> Result<(), AppError> {
+    let has_role = db::users(db)
+        .find_one(doc! {
+            "_id": user_id,
+            "roles": { "$in": ["SysAdmin", "ServerHubAdmin"] },
+        })
+        .await?
+        .is_some();
 
     if has_role {
         Ok(())

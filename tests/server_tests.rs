@@ -1,18 +1,19 @@
 mod helpers;
 
 use axum::http::StatusCode;
+use chrono::Utc;
+use mongodb::bson::doc;
 use serde_json::json;
-use sqlx::PgPool;
 
 use helpers::*;
+use ss13hub::db::{self, ExternalAccountDoc};
 
-#[sqlx::test(migrations = "./migrations")]
-async fn join_and_authenticate(pool: PgPool) {
-    let app = test_app(pool.clone());
+#[tokio::test]
+async fn join_and_authenticate() {
+    let (app, database) = test_app().await;
     let (_uid, token) = register_and_login(&app, "alice", "alice@test.com", "password123").await;
 
-    // Insert a test server directly in DB (handshake needs ConnectInfo)
-    let server_id = insert_test_server(&pool, 1337).await;
+    let server_id = insert_test_server(&database, 1337).await;
 
     let (status, body) = post_json_auth(
         &app,
@@ -34,11 +35,11 @@ async fn join_and_authenticate(pool: PgPool) {
     assert_eq!(body["username"], "alice");
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn ticket_reuse_rejected(pool: PgPool) {
-    let app = test_app(pool.clone());
+#[tokio::test]
+async fn ticket_reuse_rejected() {
+    let (app, database) = test_app().await;
     let (_uid, token) = register_and_login(&app, "alice", "alice@test.com", "password123").await;
-    let server_id = insert_test_server(&pool, 1337).await;
+    let server_id = insert_test_server(&database, 1337).await;
 
     let (_, body) = post_json_auth(
         &app,
@@ -49,7 +50,6 @@ async fn ticket_reuse_rejected(pool: PgPool) {
     .await;
     let ticket = body["auth_ticket"].as_str().unwrap();
 
-    // First use — should succeed
     let (status, _) = post_json(
         &app,
         "/api/server/authenticate",
@@ -58,7 +58,6 @@ async fn ticket_reuse_rejected(pool: PgPool) {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // Second use — should fail
     let (status, _) = post_json(
         &app,
         "/api/server/authenticate",
@@ -68,11 +67,11 @@ async fn ticket_reuse_rejected(pool: PgPool) {
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn ticket_wrong_server_id(pool: PgPool) {
-    let app = test_app(pool.clone());
+#[tokio::test]
+async fn ticket_wrong_server_id() {
+    let (app, database) = test_app().await;
     let (_uid, token) = register_and_login(&app, "alice", "alice@test.com", "password123").await;
-    let server_id = insert_test_server(&pool, 1337).await;
+    let server_id = insert_test_server(&database, 1337).await;
 
     let (_, body) = post_json_auth(
         &app,
@@ -95,10 +94,10 @@ async fn ticket_wrong_server_id(pool: PgPool) {
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn ticket_bogus_rejected(pool: PgPool) {
-    let app = test_app(pool.clone());
-    let server_id = insert_test_server(&pool, 1337).await;
+#[tokio::test]
+async fn ticket_bogus_rejected() {
+    let (app, database) = test_app().await;
+    let server_id = insert_test_server(&database, 1337).await;
 
     let (status, _) = post_json(
         &app,
@@ -109,9 +108,9 @@ async fn ticket_bogus_rejected(pool: PgPool) {
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn join_nonexistent_server(pool: PgPool) {
-    let app = test_app(pool);
+#[tokio::test]
+async fn join_nonexistent_server() {
+    let (app, _db) = test_app().await;
     let (_uid, token) = register_and_login(&app, "alice", "alice@test.com", "password123").await;
 
     let (status, _) = post_json_auth(
@@ -124,22 +123,24 @@ async fn join_nonexistent_server(pool: PgPool) {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn authenticate_with_linked_byond_account(pool: PgPool) {
-    let app = test_app(pool.clone());
+#[tokio::test]
+async fn authenticate_with_linked_byond_account() {
+    let (app, database) = test_app().await;
     let (uid, token) = register_and_login(&app, "alice", "alice@test.com", "password123").await;
-    let server_id = insert_test_server(&pool, 1337).await;
+    let server_id = insert_test_server(&database, 1337).await;
 
-    sqlx::query(
-        r#"
-        INSERT INTO external_accounts (user_id, provider, provider_user_id, provider_username)
-        VALUES ($1::uuid, 'bab', 'aliceckey', 'AliceCkey')
-        "#,
-    )
-    .bind(&uid)
-    .execute(&pool)
-    .await
-    .unwrap();
+    let user_uuid: uuid::Uuid = uid.parse().unwrap();
+    db::external_accounts(&database)
+        .insert_one(ExternalAccountDoc {
+            id: None,
+            user_id: user_uuid,
+            provider: "bab".into(),
+            provider_user_id: "aliceckey".into(),
+            provider_username: Some("AliceCkey".into()),
+            linked_at: Utc::now(),
+        })
+        .await
+        .unwrap();
 
     let (_, body) = post_json_auth(
         &app,
@@ -157,16 +158,15 @@ async fn authenticate_with_linked_byond_account(pool: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    // Should use the linked BYOND ckey, not the fallback
     assert_eq!(body["ckey"], "aliceckey");
     assert_eq!(body["username"], "alice");
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn join_with_hwid(pool: PgPool) {
-    let app = test_app(pool.clone());
+#[tokio::test]
+async fn join_with_hwid() {
+    let (app, database) = test_app().await;
     let (_uid, token) = register_and_login(&app, "alice", "alice@test.com", "password123").await;
-    let server_id = insert_test_server(&pool, 1337).await;
+    let server_id = insert_test_server(&database, 1337).await;
 
     let hwid_b64 = base64::Engine::encode(
         &base64::engine::general_purpose::STANDARD,
@@ -182,11 +182,10 @@ async fn join_with_hwid(pool: PgPool) {
     assert_eq!(status, StatusCode::OK);
     assert!(body["auth_ticket"].is_string());
 
-    let hwid_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM hwid_users")
-        .fetch_one(&pool)
+    let hwid = db::hwids(&database)
+        .find_one(doc! {})
         .await
+        .unwrap()
         .unwrap();
-    assert_eq!(hwid_count, 1);
+    assert_eq!(hwid.users.len(), 1);
 }
-
-use base64::Engine as _;

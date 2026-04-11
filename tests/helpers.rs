@@ -1,15 +1,60 @@
+#![allow(dead_code)]
+
 use axum::Router;
 use axum::body::Body;
 use axum::http::{self, Request, StatusCode};
+use chrono::Utc;
 use http_body_util::BodyExt;
+use mongodb::bson::doc;
+use mongodb::{Client, Database};
 use serde_json::Value;
-use sqlx::PgPool;
+use testcontainers::{ImageExt, ReuseDirective};
+use testcontainers_modules::mongo::Mongo;
+use testcontainers_modules::testcontainers::runners::AsyncRunner;
+use tokio::sync::OnceCell;
 use tower::ServiceExt;
 
-use ss13hub::config::{AuthConfig, Config, DatabaseConfig, EmailConfig, ServerConfig};
+use ss13hub::config::{
+    AuthConfig, Config, CorsConfig, DatabaseConfig, EmailConfig, ServerConfig,
+};
+use ss13hub::db::{self, ServerDoc};
 
-/// Build a test app with a fresh database pool (provided by #[sqlx::test]).
-pub fn test_app(pool: PgPool) -> Router {
+/// A single Mongo container is shared across every `cargo test` invocation.
+/// Tear it down manually with: `docker rm -f ss13hub-tests-mongo`.
+const CONTAINER_NAME: &str = "ss13hub-tests-mongo";
+
+static MONGO_URL: OnceCell<String> = OnceCell::const_new();
+
+async fn shared_url() -> &'static str {
+    MONGO_URL
+        .get_or_init(|| async {
+            let container = Mongo::default()
+                .with_container_name(CONTAINER_NAME)
+                .with_reuse(ReuseDirective::Always)
+                .start()
+                .await
+                .expect("start mongo container");
+            let port = container
+                .get_host_port_ipv4(27017)
+                .await
+                .expect("mongo host port");
+            format!("mongodb://127.0.0.1:{port}/?directConnection=true")
+        })
+        .await
+}
+
+/// Spin up a fresh database for this test and return the handle.
+pub async fn fresh_db() -> Database {
+    let url = shared_url().await;
+    let client = Client::with_uri_str(url).await.expect("connect to mongo");
+    let name = format!("test_{}", uuid::Uuid::new_v4().simple());
+    let database = client.database(&name);
+    db::init_indexes(&database).await.expect("init indexes");
+    database
+}
+
+pub async fn test_app() -> (Router, Database) {
+    let database = fresh_db().await;
     let config = Config {
         server: ServerConfig {
             host: "127.0.0.1".into(),
@@ -17,7 +62,8 @@ pub fn test_app(pool: PgPool) -> Router {
             public_url: "http://localhost:3000".into(),
         },
         database: DatabaseConfig {
-            url: String::new(), // not used, pool is already connected
+            url: String::new(),
+            name: String::new(),
         },
         auth: AuthConfig {
             require_email_confirmation: false,
@@ -29,10 +75,11 @@ pub fn test_app(pool: PgPool) -> Router {
         background: Default::default(),
         scraper: None,
         hcaptcha: None,
+        cors: CorsConfig::default(),
     };
 
-    let state = ss13hub::build_state(pool, config);
-    ss13hub::build_router(state)
+    let state = ss13hub::build_state(database.clone(), config);
+    (ss13hub::build_router(state), database)
 }
 
 /// Send a JSON POST request and return (status, body).
@@ -55,7 +102,6 @@ pub async fn post_json(app: &Router, uri: &str, body: Value) -> (StatusCode, Val
     (status, body)
 }
 
-/// Send a JSON POST request with auth header.
 pub async fn post_json_auth(
     app: &Router,
     uri: &str,
@@ -81,7 +127,6 @@ pub async fn post_json_auth(
     (status, body)
 }
 
-/// Send a GET request with auth header.
 pub async fn get_auth(app: &Router, uri: &str, token: &str) -> (StatusCode, Value) {
     let req = Request::builder()
         .method(http::Method::GET)
@@ -101,7 +146,6 @@ pub async fn get_auth(app: &Router, uri: &str, token: &str) -> (StatusCode, Valu
     (status, body)
 }
 
-/// Send a GET request without auth.
 pub async fn get(app: &Router, uri: &str) -> (StatusCode, Value) {
     let req = Request::builder()
         .method(http::Method::GET)
@@ -120,7 +164,6 @@ pub async fn get(app: &Router, uri: &str) -> (StatusCode, Value) {
     (status, body)
 }
 
-/// Send a DELETE request with auth header.
 pub async fn delete_auth(app: &Router, uri: &str, token: &str) -> (StatusCode, Value) {
     let req = Request::builder()
         .method(http::Method::DELETE)
@@ -140,7 +183,6 @@ pub async fn delete_auth(app: &Router, uri: &str, token: &str) -> (StatusCode, V
     (status, body)
 }
 
-/// Register a user and return the user_id.
 pub async fn register_user(app: &Router, username: &str, email: &str, password: &str) -> String {
     let (status, body) = post_json(
         app,
@@ -156,7 +198,6 @@ pub async fn register_user(app: &Router, username: &str, email: &str, password: 
     body["user_id"].as_str().unwrap().to_owned()
 }
 
-/// Register a user and log in, returning (user_id, token).
 pub async fn register_and_login(
     app: &Router,
     username: &str,
@@ -180,32 +221,29 @@ pub async fn register_and_login(
     (user_id, token)
 }
 
-/// Register a server via direct DB insert (since handshake needs ConnectInfo).
-/// Returns the server_id UUID string.
-pub async fn insert_test_server(pool: &PgPool, port: i32) -> String {
-    let id = sqlx::query_scalar::<_, uuid::Uuid>(
-        r#"
-        INSERT INTO servers (address, port, version, active)
-        VALUES ('127.0.0.1'::inet, $1, '0.0.1', TRUE)
-        ON CONFLICT (address, port) DO UPDATE SET active = TRUE
-        RETURNING id
-        "#,
-    )
-    .bind(port)
-    .fetch_one(pool)
-    .await
-    .unwrap();
+pub async fn insert_test_server(db: &Database, port: i32) -> String {
+    let id = uuid::Uuid::new_v4();
+    let server = ServerDoc {
+        id,
+        address: "127.0.0.1".into(),
+        port,
+        version: Some("0.0.1".into()),
+        last_heartbeat: Utc::now(),
+        active: true,
+        source: "ss13lib".into(),
+        status: None,
+        last_status_update: None,
+        consecutive_poll_failures: 0,
+        created_at: Utc::now(),
+    };
+    db::servers(db).insert_one(server).await.unwrap();
     id.to_string()
 }
 
-/// Grant a role to a user directly via DB.
-pub async fn grant_role(pool: &PgPool, user_id: &str, role: &str) {
-    sqlx::query(
-        "INSERT INTO user_roles (user_id, role_id) SELECT $1::uuid, id FROM roles WHERE name = $2",
-    )
-    .bind(user_id)
-    .bind(role)
-    .execute(pool)
-    .await
-    .unwrap();
+pub async fn grant_role(db: &Database, user_id: &str, role: &str) {
+    let uid: uuid::Uuid = user_id.parse().unwrap();
+    db::users(db)
+        .update_one(doc! { "_id": uid }, doc! { "$addToSet": { "roles": role } })
+        .await
+        .unwrap();
 }

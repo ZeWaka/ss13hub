@@ -1,16 +1,21 @@
-pub mod extractors;
-pub mod handlers;
-pub mod oauth;
-pub mod password;
 pub mod session;
+
+#[cfg(feature = "api")]
+pub mod extractors;
+#[cfg(feature = "api")]
+pub mod handlers;
+#[cfg(feature = "api")]
+pub mod oauth;
+#[cfg(feature = "api")]
+pub mod password;
+#[cfg(feature = "api")]
 pub mod totp;
 
-use axum::Router;
-use axum::routing::{get, post};
+#[cfg(feature = "api")]
+pub fn router() -> axum::Router<crate::state::AppState> {
+    use axum::Router;
+    use axum::routing::{get, post};
 
-use crate::state::AppState;
-
-pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/auth/register", post(handlers::register))
         .route("/api/auth/login", post(handlers::login))

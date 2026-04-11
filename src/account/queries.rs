@@ -1,10 +1,13 @@
 use chrono::{DateTime, Utc};
-use sqlx::PgPool;
+use futures_util::TryStreamExt;
+use mongodb::Database;
+use mongodb::bson::doc;
 use uuid::Uuid;
 
-use crate::error::AppResult;
+use crate::db::{self, ExternalAccountDoc};
+use crate::error::{AppError, AppResult};
 
-#[derive(sqlx::FromRow, serde::Serialize)]
+#[derive(serde::Serialize)]
 pub struct UserProfile {
     pub id: Uuid,
     pub username: String,
@@ -15,21 +18,23 @@ pub struct UserProfile {
     pub last_username_change: Option<DateTime<Utc>>,
 }
 
-pub async fn get_user_profile(pool: &PgPool, user_id: Uuid) -> AppResult<UserProfile> {
-    let user = sqlx::query_as::<_, UserProfile>(
-        r#"
-        SELECT id, username, email, email_confirmed, two_factor_enabled,
-               created_at, last_username_change
-        FROM users WHERE id = $1
-        "#,
-    )
-    .bind(user_id)
-    .fetch_one(pool)
-    .await?;
-    Ok(user)
+pub async fn get_user_profile(db: &Database, user_id: Uuid) -> AppResult<UserProfile> {
+    let user = db::users(db)
+        .find_one(doc! { "_id": user_id })
+        .await?
+        .ok_or(AppError::NotFound)?;
+    Ok(UserProfile {
+        id: user.id,
+        username: user.username,
+        email: user.email,
+        email_confirmed: user.email_confirmed,
+        two_factor_enabled: user.two_factor_enabled,
+        created_at: user.created_at,
+        last_username_change: user.last_username_change,
+    })
 }
 
-#[derive(sqlx::FromRow, serde::Serialize)]
+#[derive(serde::Serialize)]
 pub struct ExternalAccountRow {
     pub provider: String,
     pub provider_user_id: String,
@@ -38,68 +43,77 @@ pub struct ExternalAccountRow {
 }
 
 pub async fn get_external_accounts(
-    pool: &PgPool,
+    db: &Database,
     user_id: Uuid,
 ) -> AppResult<Vec<ExternalAccountRow>> {
-    let accounts = sqlx::query_as::<_, ExternalAccountRow>(
-        "SELECT provider, provider_user_id, provider_username, linked_at FROM external_accounts WHERE user_id = $1",
-    )
-    .bind(user_id)
-    .fetch_all(pool)
-    .await?;
-    Ok(accounts)
+    let cursor = db::external_accounts(db)
+        .find(doc! { "user_id": user_id })
+        .await?;
+    let accounts: Vec<ExternalAccountDoc> = cursor.try_collect().await?;
+    Ok(accounts
+        .into_iter()
+        .map(|a| ExternalAccountRow {
+            provider: a.provider,
+            provider_user_id: a.provider_user_id,
+            provider_username: a.provider_username,
+            linked_at: a.linked_at,
+        })
+        .collect())
 }
 
 pub async fn link_external_account(
-    pool: &PgPool,
+    db: &Database,
     user_id: Uuid,
     provider: &str,
     provider_user_id: &str,
     provider_username: Option<&str>,
 ) -> AppResult<()> {
-    sqlx::query(
-        r#"
-        INSERT INTO external_accounts (user_id, provider, provider_user_id, provider_username)
-        VALUES ($1, $2, $3, $4)
-        "#,
-    )
-    .bind(user_id)
-    .bind(provider)
-    .bind(provider_user_id)
-    .bind(provider_username)
-    .execute(pool)
-    .await?;
+    db::external_accounts(db)
+        .insert_one(ExternalAccountDoc {
+            id: None,
+            user_id,
+            provider: provider.to_string(),
+            provider_user_id: provider_user_id.to_string(),
+            provider_username: provider_username.map(|s| s.to_string()),
+            linked_at: Utc::now(),
+        })
+        .await?;
     Ok(())
 }
 
 pub async fn unlink_external_account(
-    pool: &PgPool,
+    db: &Database,
     user_id: Uuid,
     provider: &str,
 ) -> AppResult<bool> {
-    let result = sqlx::query("DELETE FROM external_accounts WHERE user_id = $1 AND provider = $2")
-        .bind(user_id)
-        .bind(provider)
-        .execute(pool)
+    let result = db::external_accounts(db)
+        .delete_one(doc! { "user_id": user_id, "provider": provider })
         .await?;
-    Ok(result.rows_affected() > 0)
+    Ok(result.deleted_count > 0)
 }
 
-#[derive(sqlx::FromRow, serde::Serialize)]
+#[derive(serde::Serialize)]
 pub struct UsernameHistoryRow {
     pub past_name: String,
     pub changed_at: DateTime<Utc>,
 }
 
 pub async fn get_username_history(
-    pool: &PgPool,
+    db: &Database,
     user_id: Uuid,
 ) -> AppResult<Vec<UsernameHistoryRow>> {
-    let history = sqlx::query_as::<_, UsernameHistoryRow>(
-        "SELECT past_name, changed_at FROM username_history WHERE user_id = $1 ORDER BY changed_at DESC",
-    )
-    .bind(user_id)
-    .fetch_all(pool)
-    .await?;
+    let user = db::users(db)
+        .find_one(doc! { "_id": user_id })
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let mut history: Vec<UsernameHistoryRow> = user
+        .username_history
+        .into_iter()
+        .map(|h| UsernameHistoryRow {
+            past_name: h.past_name,
+            changed_at: h.changed_at,
+        })
+        .collect();
+    history.sort_by(|a, b| b.changed_at.cmp(&a.changed_at));
     Ok(history)
 }

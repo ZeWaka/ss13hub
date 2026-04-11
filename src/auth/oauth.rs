@@ -1,9 +1,13 @@
 use axum::extract::{Path, Query, State};
 use axum::response::Redirect;
+use chrono::{Duration, Utc};
+use mongodb::Database;
+use mongodb::bson::doc;
 use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::config::{BabConfig, OAuthProviderConfig};
+use crate::db::{self, OAuthStateDoc, UserDoc};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 
@@ -233,14 +237,17 @@ pub async fn authorize_handler(
 ) -> AppResult<Redirect> {
     let oauth_state = generate_oauth_state();
 
-    sqlx::query(
-        "INSERT INTO oauth_states (state, provider, redirect_after, expires_at) VALUES ($1, $2, $3, NOW() + INTERVAL '10 minutes')",
-    )
-    .bind(&oauth_state)
-    .bind(&provider)
-    .bind(query.redirect_after.as_deref())
-    .execute(&state.pool)
-    .await?;
+    db::oauth_states(&state.db)
+        .insert_one(OAuthStateDoc {
+            id: None,
+            state: oauth_state.clone(),
+            provider: provider.clone(),
+            redirect_after: query.redirect_after.clone(),
+            link_user_id: None,
+            expires_at: Utc::now() + Duration::minutes(10),
+            created_at: Utc::now(),
+        })
+        .await?;
 
     let url = build_authorize_url(&state.config, &provider, &oauth_state)?;
 
@@ -258,14 +265,14 @@ pub async fn callback_handler(
     Path(provider_name): Path<String>,
     Query(query): Query<CallbackQuery>,
 ) -> AppResult<Redirect> {
-    let oauth_row = sqlx::query_as::<_, OAuthStateRow>(
-        "DELETE FROM oauth_states WHERE state = $1 AND provider = $2 AND expires_at > NOW() RETURNING link_user_id",
-    )
-    .bind(&query.state)
-    .bind(&provider_name)
-    .fetch_optional(&state.pool)
-    .await?
-    .ok_or_else(|| AppError::BadRequest("invalid or expired oauth state".to_string()))?;
+    let deleted = db::oauth_states(&state.db)
+        .find_one_and_delete(doc! {
+            "state": &query.state,
+            "provider": &provider_name,
+            "expires_at": { "$gt": mongodb::bson::DateTime::from_chrono(Utc::now()) },
+        })
+        .await?
+        .ok_or_else(|| AppError::BadRequest("invalid or expired oauth state".to_string()))?;
 
     let provider = build_provider(&state.config, &provider_name)?;
 
@@ -282,17 +289,16 @@ pub async fn callback_handler(
     let public_url = &state.config.server.public_url;
 
     // Link flow: authenticated user is linking a new external account
-    if let Some(link_user_id) = oauth_row.link_user_id {
-        let existing = sqlx::query_scalar::<_, Uuid>(
-            "SELECT user_id FROM external_accounts WHERE provider = $1 AND provider_user_id = $2",
-        )
-        .bind(provider.name())
-        .bind(&user_info.provider_user_id)
-        .fetch_optional(&state.pool)
-        .await?;
+    if let Some(link_user_id) = deleted.link_user_id {
+        let existing = db::external_accounts(&state.db)
+            .find_one(doc! {
+                "provider": provider.name(),
+                "provider_user_id": &user_info.provider_user_id,
+            })
+            .await?;
 
-        if let Some(other_user_id) = existing {
-            let msg = if other_user_id == link_user_id {
+        if let Some(existing) = existing {
+            let msg = if existing.user_id == link_user_id {
                 "this account is already linked"
             } else {
                 "this external account is already linked to another user"
@@ -305,7 +311,7 @@ pub async fn callback_handler(
         }
 
         crate::account::queries::link_external_account(
-            &state.pool,
+            &state.db,
             link_user_id,
             provider.name(),
             &user_info.provider_user_id,
@@ -314,7 +320,7 @@ pub async fn callback_handler(
         .await?;
 
         crate::audit::log_action(
-            &state.pool,
+            &state.db,
             Some(link_user_id),
             Some(link_user_id),
             crate::audit::AuditAction::ExternalAccountLinked,
@@ -331,23 +337,26 @@ pub async fn callback_handler(
     }
 
     // Login flow: look up existing linked account
-    let existing = sqlx::query_scalar::<_, Uuid>(
-        "SELECT user_id FROM external_accounts WHERE provider = $1 AND provider_user_id = $2",
-    )
-    .bind(provider.name())
-    .bind(&user_info.provider_user_id)
-    .fetch_optional(&state.pool)
-    .await?;
-
-    if let Some(user_id) = existing {
-        let code = generate_oauth_state();
-        sqlx::query(
-            "INSERT INTO oauth_states (state, provider, link_user_id, expires_at) VALUES ($1, 'login_code', $2, NOW() + INTERVAL '2 minutes')",
-        )
-        .bind(&code)
-        .bind(user_id)
-        .execute(&state.pool)
+    let existing = db::external_accounts(&state.db)
+        .find_one(doc! {
+            "provider": provider.name(),
+            "provider_user_id": &user_info.provider_user_id,
+        })
         .await?;
+
+    if let Some(existing) = existing {
+        let code = generate_oauth_state();
+        db::oauth_states(&state.db)
+            .insert_one(OAuthStateDoc {
+                id: None,
+                state: code.clone(),
+                provider: "login_code".into(),
+                redirect_after: None,
+                link_user_id: Some(existing.user_id),
+                expires_at: Utc::now() + Duration::minutes(2),
+                created_at: Utc::now(),
+            })
+            .await?;
 
         let redirect_url = format!(
             "{public_url}/oauth/callback?code={}",
@@ -373,14 +382,12 @@ pub async fn callback_handler(
 
         // If a user with this email already exists, auto-link to it (email is
         // verified by the OAuth provider).
-        let existing_by_email =
-            sqlx::query_scalar::<_, Uuid>("SELECT id FROM users WHERE email = $1")
-                .bind(email)
-                .fetch_optional(&state.pool)
-                .await?;
+        let existing_by_email = db::users(&state.db)
+            .find_one(doc! { "email": email })
+            .await?;
 
-        let (user_id, was_created) = if let Some(id) = existing_by_email {
-            (id, false)
+        let (user_id, was_created) = if let Some(u) = existing_by_email {
+            (u.id, false)
         } else {
             let base_username = user_info
                 .username
@@ -395,12 +402,12 @@ pub async fn callback_handler(
                 base_username
             };
 
-            let id = register_oauth_user(&state.pool, &base_username, email).await?;
+            let id = register_oauth_user(&state.db, &base_username, email).await?;
             (id, true)
         };
 
         crate::account::queries::link_external_account(
-            &state.pool,
+            &state.db,
             user_id,
             provider.name(),
             &user_info.provider_user_id,
@@ -409,7 +416,7 @@ pub async fn callback_handler(
         .await?;
 
         crate::audit::log_action(
-            &state.pool,
+            &state.db,
             Some(user_id),
             Some(user_id),
             if was_created {
@@ -427,13 +434,17 @@ pub async fn callback_handler(
         .await?;
 
         let code = generate_oauth_state();
-        sqlx::query(
-            "INSERT INTO oauth_states (state, provider, link_user_id, expires_at) VALUES ($1, 'login_code', $2, NOW() + INTERVAL '2 minutes')",
-        )
-        .bind(&code)
-        .bind(user_id)
-        .execute(&state.pool)
-        .await?;
+        db::oauth_states(&state.db)
+            .insert_one(OAuthStateDoc {
+                id: None,
+                state: code.clone(),
+                provider: "login_code".into(),
+                redirect_after: None,
+                link_user_id: Some(user_id),
+                expires_at: Utc::now() + Duration::minutes(2),
+                created_at: Utc::now(),
+            })
+            .await?;
 
         let redirect_url = format!(
             "{public_url}/oauth/callback?code={}",
@@ -445,34 +456,37 @@ pub async fn callback_handler(
 
 /// Create a user account from OAuth info (no password).
 /// Handles username conflicts by appending a numeric suffix.
-async fn register_oauth_user(
-    pool: &sqlx::PgPool,
-    base_username: &str,
-    email: &str,
-) -> AppResult<Uuid> {
-    let mut username = base_username.to_string();
+async fn register_oauth_user(db: &Database, base_username: &str, email: &str) -> AppResult<Uuid> {
     for attempt in 0..100 {
-        if attempt > 0 {
-            username = format!("{base_username}{attempt}");
-        }
+        let username = if attempt == 0 {
+            base_username.to_string()
+        } else {
+            format!("{base_username}{attempt}")
+        };
 
-        let result = sqlx::query_scalar::<_, Uuid>(
-            "INSERT INTO users (username, email, email_confirmed) VALUES ($1, $2, TRUE) RETURNING id",
-        )
-        .bind(&username)
-        .bind(email)
-        .fetch_one(pool)
-        .await;
+        let user_id = Uuid::new_v4();
+        let user = UserDoc {
+            id: user_id,
+            username: username.clone(),
+            email: email.to_string(),
+            password_hash: None,
+            email_confirmed: true,
+            two_factor_enabled: false,
+            two_factor_secret: None,
+            security_stamp: Uuid::new_v4(),
+            admin_locked: false,
+            admin_notes: String::new(),
+            last_username_change: None,
+            created_at: Utc::now(),
+            roles: Vec::new(),
+            recovery_codes: Vec::new(),
+            username_history: Vec::new(),
+        };
 
-        match result {
-            Ok(id) => return Ok(id),
-            Err(sqlx::Error::Database(ref e))
-                if e.is_unique_violation()
-                    && e.constraint() == Some("users_username_key") =>
-            {
-                continue
-            }
-            Err(e) => return Err(AppError::Sqlx(e)),
+        match db::users(db).insert_one(user).await {
+            Ok(_) => return Ok(user_id),
+            Err(e) if crate::error::is_duplicate_key(&e) => continue,
+            Err(e) => return Err(AppError::Mongo(e)),
         }
     }
 
@@ -498,38 +512,34 @@ pub async fn exchange_code_handler(
     State(state): State<AppState>,
     axum::Json(req): axum::Json<ExchangeCodeRequest>,
 ) -> AppResult<axum::Json<ExchangeCodeResponse>> {
-    let user_id = sqlx::query_scalar::<_, Option<Uuid>>(
-        "WITH deleted AS (DELETE FROM oauth_states WHERE state = $1 AND provider = 'login_code' AND expires_at > NOW() RETURNING link_user_id) SELECT link_user_id FROM deleted",
-    )
-    .bind(&req.code)
-    .fetch_optional(&state.pool)
-    .await?
-    .flatten()
-    .ok_or_else(|| AppError::BadRequest("invalid or expired code".into()))?;
+    let deleted = db::oauth_states(&state.db)
+        .find_one_and_delete(doc! {
+            "state": &req.code,
+            "provider": "login_code",
+            "expires_at": { "$gt": mongodb::bson::DateTime::from_chrono(Utc::now()) },
+        })
+        .await?
+        .ok_or_else(|| AppError::BadRequest("invalid or expired code".into()))?;
 
-    let (token, expire_time) = super::session::create_session(
-        &state.pool,
-        user_id,
-        state.config.auth.session_lifetime_days,
-    )
-    .await?;
+    let user_id = deleted
+        .link_user_id
+        .ok_or_else(|| AppError::BadRequest("invalid or expired code".into()))?;
 
-    let username = sqlx::query_scalar::<_, String>("SELECT username FROM users WHERE id = $1")
-        .bind(user_id)
-        .fetch_one(&state.pool)
-        .await?;
+    let (token, expire_time) =
+        super::session::create_session(&state.db, user_id, state.config.auth.session_lifetime_days)
+            .await?;
+
+    let user = db::users(&state.db)
+        .find_one(doc! { "_id": user_id })
+        .await?
+        .ok_or(AppError::NotFound)?;
 
     Ok(axum::Json(ExchangeCodeResponse {
         token,
         expire_time,
         user_id,
-        username,
+        username: user.username,
     }))
-}
-
-#[derive(sqlx::FromRow)]
-struct OAuthStateRow {
-    link_user_id: Option<Uuid>,
 }
 
 pub fn build_authorize_url(
