@@ -73,8 +73,10 @@ jobs:
           mkdir -p "$STAGING"
           cp "target/${{ env.RUST_TARGET }}/release/${{ matrix.target.bin }}" "$STAGING/"
           cp -r "deploy/azure/${{ matrix.target.deploy_dir }}/." "$STAGING/"
-          ( cd pkg && zip -r "../${{ matrix.target.name }}.zip" "${{ matrix.target.name }}" )
+          # Zip must have host.json at root for az functionapp zip deploy.
+          ( cd "$STAGING" && zip -rq "$GITHUB_WORKSPACE/${{ matrix.target.name }}.zip" . )
           ls -la "${{ matrix.target.name }}.zip"
+          unzip -l "${{ matrix.target.name }}.zip" | head
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

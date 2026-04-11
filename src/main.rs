@@ -34,7 +34,13 @@ async fn main() -> anyhow::Result<()> {
 
     let app = ss13hub::build_router(state);
 
-    let addr: SocketAddr = format!("{}:{}", config.server.host, config.server.port).parse()?;
+    let addr: SocketAddr = match std::env::var("FUNCTIONS_CUSTOMHANDLER_PORT")
+        .ok()
+        .and_then(|p| p.parse::<u16>().ok())
+    {
+        Some(port) => ([127, 0, 0, 1], port).into(),
+        None => format!("{}:{}", config.server.host, config.server.port).parse()?,
+    };
     tracing::info!(%addr, "starting server");
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
