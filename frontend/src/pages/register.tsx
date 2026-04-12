@@ -17,11 +17,12 @@ export function RegisterPage() {
   const [loading, setLoading] = useState(false);
   const captchaRef = useRef<HCaptcha>(null);
 
-  const { data: hcaptchaSitekey } = useQuery({
+  const { data: config } = useQuery({
     queryKey: ["publicConfig"],
-    queryFn: async () => (await getPublicConfig()).hcaptcha_sitekey,
+    queryFn: getPublicConfig,
     staleTime: Infinity,
   });
+  const hcaptchaSitekey = config?.hcaptcha_sitekey;
 
   const handleSubmit = async () => {
     if (hcaptchaSitekey && !captchaToken) {

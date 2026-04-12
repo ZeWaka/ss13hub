@@ -9,6 +9,8 @@ pub mod oauth;
 #[cfg(feature = "api")]
 pub mod password;
 #[cfg(feature = "api")]
+pub mod steam;
+#[cfg(feature = "api")]
 pub mod totp;
 
 #[cfg(feature = "api")]
@@ -36,5 +38,14 @@ pub fn router() -> axum::Router<crate::state::AppState> {
         .route(
             "/api/auth/oauth/exchange",
             post(oauth::exchange_code_handler),
+        )
+        .route("/api/auth/steam", post(steam::steam_authenticate))
+        .route(
+            "/api/auth/steam/web/authorize",
+            get(steam::steam_web_authorize),
+        )
+        .route(
+            "/api/auth/steam/web/callback",
+            get(steam::steam_web_callback),
         )
 }

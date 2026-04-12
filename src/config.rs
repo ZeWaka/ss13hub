@@ -23,6 +23,8 @@ pub struct Config {
     #[serde(default)]
     pub hcaptcha: Option<HcaptchaConfig>,
     #[serde(default)]
+    pub steam: Option<SteamConfig>,
+    #[serde(default)]
     pub cors: CorsConfig,
 }
 
@@ -207,6 +209,12 @@ fn default_ip_retention_days() -> u64 {
 }
 fn default_scraper_interval() -> u64 {
     60
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SteamConfig {
+    pub web_api_key: String,
+    pub app_id: std::collections::HashMap<String, u32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -113,6 +113,9 @@ mod api_router {
         if state.config.oauth.bab.is_some() {
             providers.push("bab");
         }
+        if state.config.steam.is_some() {
+            providers.push("steam");
+        }
 
         Json(serde_json::json!({
             "hcaptcha_sitekey": state.config.hcaptcha.as_ref().map(|c| &c.site_key),

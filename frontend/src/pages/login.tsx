@@ -22,7 +22,7 @@ export function LoginPage() {
 
   const { data: config } = useQuery({
     queryKey: ["publicConfig"],
-    queryFn: async () => (await getPublicConfig()),
+    queryFn: getPublicConfig,
     staleTime: Infinity,
   });
 
