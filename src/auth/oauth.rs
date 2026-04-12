@@ -287,6 +287,7 @@ pub async fn callback_handler(
         .map_err(|e| AppError::BadRequest(format!("failed to get user info: {e}")))?;
 
     let public_url = &state.config.server.public_url;
+    let redirect_after = deleted.redirect_after.as_deref();
 
     // Link flow: authenticated user is linking a new external account
     if let Some(link_user_id) = deleted.link_user_id {
@@ -303,9 +304,10 @@ pub async fn callback_handler(
             } else {
                 "this external account is already linked to another user"
             };
-            let redirect_url = format!(
-                "{public_url}/oauth/callback?error={}",
-                urlencoding::encode(msg)
+            let redirect_url = callback_redirect_url(
+                public_url,
+                redirect_after,
+                &format!("error={}", urlencoding::encode(msg)),
             );
             return Ok(Redirect::temporary(&redirect_url));
         }
@@ -332,7 +334,7 @@ pub async fn callback_handler(
         )
         .await?;
 
-        let redirect_url = format!("{public_url}/oauth/callback?linked=true");
+        let redirect_url = callback_redirect_url(public_url, redirect_after, "linked=true");
         return Ok(Redirect::temporary(&redirect_url));
     }
 
@@ -358,9 +360,10 @@ pub async fn callback_handler(
             })
             .await?;
 
-        let redirect_url = format!(
-            "{public_url}/oauth/callback?code={}",
-            urlencoding::encode(&code)
+        let redirect_url = callback_redirect_url(
+            public_url,
+            redirect_after,
+            &format!("code={}", urlencoding::encode(&code)),
         );
         Ok(Redirect::temporary(&redirect_url))
     } else {
@@ -369,9 +372,10 @@ pub async fn callback_handler(
                 "{} cannot be used to register a new account — register with a username and password first, then link it from your account page",
                 provider.display_name()
             );
-            let redirect_url = format!(
-                "{public_url}/oauth/callback?error={}",
-                urlencoding::encode(&msg)
+            let redirect_url = callback_redirect_url(
+                public_url,
+                redirect_after,
+                &format!("error={}", urlencoding::encode(&msg)),
             );
             return Ok(Redirect::temporary(&redirect_url));
         }
@@ -394,7 +398,7 @@ pub async fn callback_handler(
                 .as_deref()
                 .unwrap_or("user")
                 .chars()
-                .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
                 .collect::<String>();
             let base_username = if base_username.len() < 3 {
                 "user".to_string()
@@ -446,9 +450,10 @@ pub async fn callback_handler(
             })
             .await?;
 
-        let redirect_url = format!(
-            "{public_url}/oauth/callback?code={}",
-            urlencoding::encode(&code)
+        let redirect_url = callback_redirect_url(
+            public_url,
+            redirect_after,
+            &format!("code={}", urlencoding::encode(&code)),
         );
         Ok(Redirect::temporary(&redirect_url))
     }
@@ -540,6 +545,17 @@ pub async fn exchange_code_handler(
         user_id,
         username: user.username,
     }))
+}
+
+/// Build the redirect URL for the OAuth callback, using `redirect_after` if
+/// it points at localhost (the launcher), otherwise falling back to the hub
+/// frontend.
+fn callback_redirect_url(public_url: &str, redirect_after: Option<&str>, query: &str) -> String {
+    let default = format!("{public_url}/oauth/callback");
+    let base = redirect_after
+        .filter(|u| u.starts_with("http://127.0.0.1"))
+        .unwrap_or(&default);
+    format!("{base}?{query}")
 }
 
 pub fn build_authorize_url(

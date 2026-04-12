@@ -16,7 +16,9 @@ pub struct ServerStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pop_cap: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub network_identifier: Option<String>,
+    pub community_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server_tags: Option<Vec<String>>,
     #[serde(
@@ -82,6 +84,8 @@ pub struct RoundInfo {
     pub security_level: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gamemode: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
 }
 
 impl ServerStatus {
@@ -89,10 +93,11 @@ impl ServerStatus {
     /// omissions in a Topic response don't wipe out known-good data.
     pub fn backfill_from(&mut self, prev: &ServerStatus) {
         self.pop_cap = self.pop_cap.or(prev.pop_cap);
-        self.network_identifier = self
-            .network_identifier
+        self.community_name = self
+            .community_name
             .take()
-            .or_else(|| prev.network_identifier.clone());
+            .or_else(|| prev.community_name.clone());
+        self.region = self.region.take().or_else(|| prev.region.clone());
         self.server_tags = self.server_tags.take().or_else(|| prev.server_tags.clone());
         match (&mut self.engine, &prev.engine) {
             (Some(new), Some(old)) => new.backfill_from(old),
@@ -123,6 +128,7 @@ impl RoundInfo {
             .take()
             .or_else(|| prev.security_level.clone());
         self.gamemode = self.gamemode.take().or_else(|| prev.gamemode.clone());
+        self.state = self.state.take().or_else(|| prev.state.clone());
         self.duration = self.duration.or(prev.duration);
     }
 }
@@ -210,8 +216,13 @@ pub fn sanitize_status(status: &mut ServerStatus) {
         *tags = filter_tags(tags);
         tags.truncate(10);
     }
-    if let Some(ref mut v) = status.network_identifier {
+    if let Some(ref mut v) = status.community_name {
         truncate(v, 64);
+    }
+    if let Some(ref v) = status.region {
+        if !ALLOWED_REGIONS.contains(&v.as_str()) {
+            status.region = None;
+        }
     }
     if let Some(ref mut engine) = status.engine {
         if let Some(ref mut v) = engine.min_version {
@@ -240,6 +251,12 @@ pub fn sanitize_status(status: &mut ServerStatus) {
         if let Some(ref mut v) = round.id {
             truncate(v, 32);
         }
+        if let Some(ref mut v) = round.state {
+            const ALLOWED_ROUND_STATES: &[&str] = &["initializing", "lobby", "playing", "finished"];
+            if !ALLOWED_ROUND_STATES.contains(&v.as_str()) {
+                round.state = None;
+            }
+        }
     }
     if let Some(ref mut v) = status.connection_address {
         truncate(v, 128);
@@ -261,6 +278,30 @@ fn truncate(s: &mut String, max: usize) {
         s.truncate(max);
     }
 }
+
+pub const ALLOWED_REGIONS: &[&str] = &[
+    "africa_central",
+    "africa_north",
+    "africa_south",
+    "antarctica",
+    "asia_east",
+    "asia_north",
+    "asia_southeast",
+    "central_america",
+    "europe_east",
+    "europe_west",
+    "greenland",
+    "india",
+    "middle_east",
+    "moon",
+    "north_america_central",
+    "north_america_east",
+    "north_america_west",
+    "oceania",
+    "south_america_east",
+    "south_america_south",
+    "south_america_west",
+];
 
 pub const ALLOWED_TAGS: &[&str] = &[
     "total conversion",

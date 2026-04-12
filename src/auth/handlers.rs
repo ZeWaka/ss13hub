@@ -53,7 +53,7 @@ pub async fn register(
     if !req
         .username
         .chars()
-        .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
     {
         return Err(AppError::BadRequest(
             "username may only contain alphanumeric characters, underscores, and hyphens".into(),

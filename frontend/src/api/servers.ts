@@ -6,6 +6,7 @@ export interface RoundInfo {
   map_name?: string;
   duration?: number;
   security_level?: string;
+  state?: "initializing" | "lobby" | "playing" | "finished";
 }
 
 export interface ServerLink {
@@ -18,6 +19,8 @@ export interface ServerStatus {
   display_name: string;
   language: string;
   pop_cap?: number;
+  community_name?: string;
+  region?: string;
   server_tags?: string[];
   client_version?: string;
   round?: RoundInfo;
