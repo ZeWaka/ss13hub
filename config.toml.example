@@ -4,7 +4,8 @@ port = 3000
 public_url = "https://ss13.example.com"
 
 [database]
-url = "postgres://ss13hub:password@localhost/ss13hub"
+url = "mongodb://localhost:27017"
+name = "ss13hub"
 
 [auth]
 session_lifetime_days = 30
