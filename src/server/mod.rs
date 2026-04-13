@@ -219,10 +219,10 @@ pub fn sanitize_status(status: &mut ServerStatus) {
     if let Some(ref mut v) = status.community_name {
         truncate(v, 64);
     }
-    if let Some(ref v) = status.region {
-        if !ALLOWED_REGIONS.contains(&v.as_str()) {
-            status.region = None;
-        }
+    if let Some(ref v) = status.region
+        && !ALLOWED_REGIONS.contains(&v.as_str())
+    {
+        status.region = None;
     }
     if let Some(ref mut engine) = status.engine {
         if let Some(ref mut v) = engine.min_version {

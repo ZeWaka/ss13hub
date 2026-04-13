@@ -37,7 +37,7 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
 
   feature_variants:
-    name: Feature variant — ${{ matrix.variant.name }}
+    name: Feature variant - ${{ matrix.variant.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -89,19 +89,15 @@ jobs:
     needs: test
 
     services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: ss13hub
-          POSTGRES_PASSWORD: testpassword
-          POSTGRES_DB: ss13hub
+      mongo:
+        image: mongo:7
         ports:
-          - 5432:5432
+          - 27017:27017
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok' | grep -q 1"
           --health-interval 5s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 10
 
     steps:
       - uses: actions/checkout@v4
@@ -169,11 +165,15 @@ jobs:
       - name: Build ss13hub
         run: cargo build
 
+      - name: Install Python test dependencies
+        run: pip install pymongo
+
       - name: Run ss13lib integration tests
         run: |
           source $HOME/BYOND/byond/bin/byondsetup
           python3 ss13lib/tests/run_integration_test.py
         env:
           SS13HUB_DIR: ${{ github.workspace }}
-          DATABASE_URL: postgres://ss13hub:testpassword@localhost:5432/ss13hub
+          MONGO_URL: mongodb://localhost:27017
+          MONGO_DB: ss13hub_test
           DREAMSEEKER_EXE: /home/runner/BYOND-win/byond/bin/dreamseeker.exe

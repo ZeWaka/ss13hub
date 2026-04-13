@@ -14,9 +14,7 @@ use testcontainers_modules::testcontainers::runners::AsyncRunner;
 use tokio::sync::OnceCell;
 use tower::ServiceExt;
 
-use ss13hub::config::{
-    AuthConfig, Config, CorsConfig, DatabaseConfig, EmailConfig, ServerConfig,
-};
+use ss13hub::config::{AuthConfig, Config, CorsConfig, DatabaseConfig, EmailConfig, ServerConfig};
 use ss13hub::db::{self, ServerDoc};
 
 /// A single Mongo container is shared across every `cargo test` invocation.
@@ -76,6 +74,7 @@ pub async fn test_app() -> (Router, Database) {
         scraper: None,
         hcaptcha: None,
         cors: CorsConfig::default(),
+        steam: None,
     };
 
     let state = ss13hub::build_state(database.clone(), config);
