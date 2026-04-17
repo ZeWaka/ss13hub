@@ -21,6 +21,8 @@ pub struct ServerRow {
     pub status: Option<serde_json::Value>,
     pub last_status_update: Option<DateTime<Utc>>,
     pub consecutive_poll_failures: i32,
+    pub verified_domain: Option<String>,
+    pub domain_verified_at: Option<DateTime<Utc>>,
 }
 
 impl From<ServerDoc> for ServerRow {
@@ -36,6 +38,8 @@ impl From<ServerDoc> for ServerRow {
             status: s.status,
             last_status_update: s.last_status_update,
             consecutive_poll_failures: s.consecutive_poll_failures,
+            verified_domain: s.verified_domain,
+            domain_verified_at: s.domain_verified_at,
         }
     }
 }
@@ -63,8 +67,17 @@ pub async fn register_or_get_server(
         if let Some(v) = version {
             set.insert("version", v);
         }
+        let mut unset = doc! {};
+        if existing.verified_domain.is_some() {
+            unset.insert("verified_domain", "");
+            unset.insert("domain_verified_at", "");
+        }
+        let mut update = doc! { "$set": set };
+        if !unset.is_empty() {
+            update.insert("$unset", unset);
+        }
         db::servers(db)
-            .update_one(doc! { "_id": existing.id }, doc! { "$set": set })
+            .update_one(doc! { "_id": existing.id }, update)
             .await?;
         return Ok(existing.id);
     }
@@ -82,6 +95,8 @@ pub async fn register_or_get_server(
         last_status_update: None,
         consecutive_poll_failures: 0,
         created_at: Utc::now(),
+        verified_domain: None,
+        domain_verified_at: None,
     };
 
     match db::servers(db).insert_one(server).await {

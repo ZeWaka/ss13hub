@@ -1,3 +1,4 @@
+pub mod attestation;
 pub mod queries;
 
 #[cfg(feature = "api")]
@@ -335,6 +336,7 @@ pub fn router() -> axum::Router<crate::state::AppState> {
         .route("/api/server/handshake", get(handlers::handshake))
         .route("/api/server/heartbeat", get(handlers::heartbeat))
         .route("/api/server/authenticate", post(handlers::authenticate))
+        .route("/api/server/attest", post(handlers::attest_verify))
         // Launcher endpoints
         .route("/api/session/join", post(handlers::join))
         .route("/api/servers", get(handlers::list_servers))

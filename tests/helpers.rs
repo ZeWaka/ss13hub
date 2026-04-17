@@ -16,6 +16,7 @@ use tower::ServiceExt;
 
 use ss13hub::config::{AuthConfig, Config, CorsConfig, DatabaseConfig, EmailConfig, ServerConfig};
 use ss13hub::db::{self, ServerDoc};
+use ss13hub::server::attestation::DnsResolver;
 
 /// A single Mongo container is shared across every `cargo test` invocation.
 /// Tear it down manually with: `docker rm -f ss13hub-tests-mongo`.
@@ -77,7 +78,56 @@ pub async fn test_app() -> (Router, Database) {
         steam: None,
     };
 
-    let state = ss13hub::build_state(database.clone(), config);
+    let state = ss13hub::build_state_with_dns(database.clone(), config, None);
+    (ss13hub::build_router(state), database)
+}
+
+pub struct MockDnsResolver {
+    records: std::sync::Mutex<Vec<String>>,
+}
+
+impl MockDnsResolver {
+    pub fn new(records: Vec<String>) -> Self {
+        Self {
+            records: std::sync::Mutex::new(records),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl DnsResolver for MockDnsResolver {
+    async fn lookup_txt(&self, _name: &str) -> ss13hub::error::AppResult<Vec<String>> {
+        Ok(self.records.lock().unwrap().clone())
+    }
+}
+
+pub async fn test_app_with_dns(dns: std::sync::Arc<dyn DnsResolver + 'static>) -> (Router, Database) {
+    let database = fresh_db().await;
+    let config = Config {
+        server: ServerConfig {
+            host: "127.0.0.1".into(),
+            port: 3000,
+            public_url: "http://localhost:3000".into(),
+        },
+        database: DatabaseConfig {
+            url: String::new(),
+            name: String::new(),
+        },
+        auth: AuthConfig {
+            require_email_confirmation: false,
+            ..Default::default()
+        },
+        email: EmailConfig::default(),
+        oauth: Default::default(),
+        topic: Default::default(),
+        background: Default::default(),
+        scraper: None,
+        hcaptcha: None,
+        cors: CorsConfig::default(),
+        steam: None,
+    };
+
+    let state = ss13hub::build_state_with_dns(database.clone(), config, Some(dns));
     (ss13hub::build_router(state), database)
 }
 
@@ -89,6 +139,36 @@ pub async fn post_json(app: &Router, uri: &str, body: Value) -> (StatusCode, Val
         .header("content-type", "application/json")
         .body(Body::from(serde_json::to_string(&body).unwrap()))
         .unwrap();
+
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let status = resp.status();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let body = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+    };
+    (status, body)
+}
+
+pub async fn post_json_with_ip(
+    app: &Router,
+    uri: &str,
+    body: Value,
+    ip: &str,
+) -> (StatusCode, Value) {
+    use axum::extract::connect_info::ConnectInfo;
+    use std::net::SocketAddr;
+
+    let addr: SocketAddr = format!("{ip}:0").parse().unwrap();
+    let mut req = Request::builder()
+        .method(http::Method::POST)
+        .uri(uri)
+        .header("content-type", "application/json")
+        .header("x-forwarded-for", ip)
+        .body(Body::from(serde_json::to_string(&body).unwrap()))
+        .unwrap();
+    req.extensions_mut().insert(ConnectInfo(addr));
 
     let resp = app.clone().oneshot(req).await.unwrap();
     let status = resp.status();
@@ -234,6 +314,8 @@ pub async fn insert_test_server(db: &Database, port: i32) -> String {
         last_status_update: None,
         consecutive_poll_failures: 0,
         created_at: Utc::now(),
+        verified_domain: None,
+        domain_verified_at: None,
     };
     db::servers(db).insert_one(server).await.unwrap();
     id.to_string()

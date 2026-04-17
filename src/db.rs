@@ -56,9 +56,10 @@ pub const HWIDS: &str = "hwids";
 pub const OAUTH_STATES: &str = "oauth_states";
 pub const PASSWORD_RESET_TOKENS: &str = "password_reset_tokens";
 pub const EMAIL_CONFIRMATION_TOKENS: &str = "email_confirmation_tokens";
+pub const ATTESTATION_NONCES: &str = "attestation_nonces";
 pub const SCHEMA_VERSIONS: &str = "schema_versions";
 
-pub const INDEX_VERSION: i32 = 1;
+pub const INDEX_VERSION: i32 = 2;
 
 pub async fn connect(url: &str, db_name: &str) -> mongodb::error::Result<Database> {
     let mut options = ClientOptions::parse(url).await?;
@@ -109,6 +110,9 @@ pub fn password_reset_tokens(db: &Database) -> Collection<PasswordResetTokenDoc>
 }
 pub fn email_confirmation_tokens(db: &Database) -> Collection<EmailConfirmationTokenDoc> {
     db.collection(EMAIL_CONFIRMATION_TOKENS)
+}
+pub fn attestation_nonces(db: &Database) -> Collection<AttestationNonceDoc> {
+    db.collection(ATTESTATION_NONCES)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -236,6 +240,14 @@ pub struct ServerDoc {
     pub consecutive_poll_failures: i32,
     #[serde(with = "bson::serde_helpers::chrono_datetime_as_bson_datetime")]
     pub created_at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified_domain: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "bson::serde_helpers::chrono_datetime_as_bson_datetime_optional"
+    )]
+    pub domain_verified_at: Option<DateTime<Utc>>,
 }
 
 fn default_true() -> bool {
@@ -340,6 +352,19 @@ pub struct EmailConfirmationTokenDoc {
     pub expires_at: DateTime<Utc>,
     #[serde(default)]
     pub consumed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttestationNonceDoc {
+    #[serde(rename = "_id", default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<ObjectId>,
+    #[serde(with = "bson::serde_helpers::uuid_1_as_binary")]
+    pub server_id: Uuid,
+    pub nonce: String,
+    #[serde(with = "bson::serde_helpers::chrono_datetime_as_bson_datetime")]
+    pub expires_at: DateTime<Utc>,
+    #[serde(with = "bson::serde_helpers::chrono_datetime_as_bson_datetime")]
+    pub created_at: DateTime<Utc>,
 }
 
 pub async fn init_indexes(db: &Database) -> mongodb::error::Result<()> {
@@ -537,6 +562,27 @@ pub async fn init_indexes(db: &Database) -> mongodb::error::Result<()> {
                         .expire_after(Duration::from_secs(0))
                         .build(),
                 )
+                .build(),
+        )
+        .await?;
+
+    // attestation_nonces: TTL on expires_at
+    attestation_nonces(db)
+        .create_index(
+            IndexModel::builder()
+                .keys(doc! { "expires_at": 1 })
+                .options(
+                    IndexOptions::builder()
+                        .expire_after(Duration::from_secs(0))
+                        .build(),
+                )
+                .build(),
+        )
+        .await?;
+    attestation_nonces(db)
+        .create_index(
+            IndexModel::builder()
+                .keys(doc! { "server_id": 1, "nonce": 1 })
                 .build(),
         )
         .await?;

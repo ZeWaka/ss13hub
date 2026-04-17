@@ -83,6 +83,7 @@ pub struct HandshakeQuery {
 #[derive(Serialize)]
 pub struct HandshakeResponse {
     pub server_id: String,
+    pub nonce: String,
 }
 
 pub async fn handshake(
@@ -109,8 +110,11 @@ pub async fn handshake(
         "server registered"
     );
 
+    let nonce = super::attestation::create_nonce(&state.db, server_id).await?;
+
     Ok(Json(HandshakeResponse {
         server_id: server_id.to_string(),
+        nonce,
     }))
 }
 
@@ -291,6 +295,8 @@ pub struct ServerListEntry {
     address: String,
     auth_methods: Vec<&'static str>,
     status: super::ServerStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    verified_domain: Option<String>,
 }
 
 pub async fn list_servers(State(state): State<AppState>) -> AppResult<Json<Vec<ServerListEntry>>> {
@@ -319,9 +325,116 @@ pub async fn list_servers(State(state): State<AppState>) -> AppResult<Json<Vec<S
                 address,
                 auth_methods,
                 status,
+                verified_domain: server.verified_domain,
             })
         })
         .collect();
 
     Ok(Json(listing))
+}
+
+#[derive(Deserialize)]
+pub struct AttestVerifyRequest {
+    pub server_id: String,
+    pub domain: String,
+    pub timestamp: i64,
+    pub signature: String,
+}
+
+#[derive(Serialize)]
+pub struct AttestVerifyResponse {
+    pub verified_domain: String,
+}
+
+pub async fn attest_verify(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    body: Bytes,
+) -> AppResult<Json<AttestVerifyResponse>> {
+    let req: AttestVerifyRequest = parse_json_or_form(&headers, &body)?;
+    let client_ip = real_ip(&headers, addr);
+
+    let claimed_server_id: Uuid = req
+        .server_id
+        .parse()
+        .map_err(|_| AppError::BadRequest("invalid server_id".into()))?;
+
+    super::attestation::validate_domain(&req.domain)?;
+
+    let now = chrono::Utc::now().timestamp();
+    let drift = (now - req.timestamp).abs();
+    if drift > 300 {
+        return Err(AppError::BadRequest(
+            "timestamp too far from server time".into(),
+        ));
+    }
+
+    let nonce_doc = crate::db::attestation_nonces(&state.db)
+        .find_one_and_delete(mongodb::bson::doc! {
+            "server_id": claimed_server_id,
+            "expires_at": { "$gt": mongodb::bson::DateTime::from_chrono(chrono::Utc::now()) },
+        })
+        .await?
+        .ok_or_else(|| AppError::BadRequest("no valid nonce for this server".into()))?;
+
+    let server = crate::db::servers(&state.db)
+        .find_one(mongodb::bson::doc! { "_id": claimed_server_id, "active": true })
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    let server_ip: std::net::IpAddr = server
+        .address
+        .parse()
+        .map_err(|_| AppError::Internal(anyhow::anyhow!("invalid stored server address")))?;
+    if client_ip != server_ip {
+        tracing::warn!(
+            claimed = %claimed_server_id,
+            client_ip = %client_ip,
+            server_ip = %server_ip,
+            "attest failed: IP mismatch"
+        );
+        return Err(AppError::Forbidden);
+    }
+
+    let signature_bytes =
+        base64::Engine::decode(&base64::engine::general_purpose::STANDARD, &req.signature)
+            .map_err(|_| AppError::BadRequest("invalid signature encoding".into()))?;
+
+    let resolver = state
+        .dns_resolver
+        .as_ref()
+        .ok_or_else(|| AppError::Internal(anyhow::anyhow!("DNS resolver not configured")))?;
+    let pubkey = super::attestation::resolve_pubkey(resolver.as_ref(), &req.domain).await?;
+
+    if !super::attestation::verify_signature(
+        &pubkey,
+        claimed_server_id,
+        &nonce_doc.nonce,
+        req.timestamp,
+        &signature_bytes,
+    ) {
+        return Err(AppError::BadRequest("signature verification failed".into()));
+    }
+
+    let now_bson = mongodb::bson::DateTime::from_chrono(chrono::Utc::now());
+    crate::db::servers(&state.db)
+        .update_one(
+            mongodb::bson::doc! { "_id": claimed_server_id },
+            mongodb::bson::doc! { "$set": {
+                "verified_domain": &req.domain,
+                "domain_verified_at": now_bson,
+            } },
+        )
+        .await?;
+
+    tracing::info!(
+        server_id = %claimed_server_id,
+        domain = %req.domain,
+        "domain attestation succeeded"
+    );
+
+    Ok(Json(AttestVerifyResponse {
+        verified_domain: req.domain,
+    }))
 }

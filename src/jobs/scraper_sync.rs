@@ -113,6 +113,8 @@ async fn fetch_and_sync(
                     last_status_update: Some(Utc::now()),
                     consecutive_poll_failures: 0,
                     created_at: Utc::now(),
+                    verified_domain: None,
+                    domain_verified_at: None,
                 };
                 db::servers(&state.db).insert_one(new).await?;
                 true

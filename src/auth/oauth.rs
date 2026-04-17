@@ -461,7 +461,11 @@ pub async fn callback_handler(
 
 /// Create a user account from OAuth info (no password).
 /// Handles username conflicts by appending a numeric suffix.
-pub async fn register_oauth_user(db: &Database, base_username: &str, email: &str) -> AppResult<Uuid> {
+pub async fn register_oauth_user(
+    db: &Database,
+    base_username: &str,
+    email: &str,
+) -> AppResult<Uuid> {
     for attempt in 0..100 {
         let username = if attempt == 0 {
             base_username.to_string()
@@ -550,7 +554,11 @@ pub async fn exchange_code_handler(
 /// Build the redirect URL for the OAuth callback, using `redirect_after` if
 /// it points at localhost (the launcher), otherwise falling back to the hub
 /// frontend.
-pub fn callback_redirect_url(public_url: &str, redirect_after: Option<&str>, query: &str) -> String {
+pub fn callback_redirect_url(
+    public_url: &str,
+    redirect_after: Option<&str>,
+    query: &str,
+) -> String {
     let default = format!("{public_url}/oauth/callback");
     let base = redirect_after
         .filter(|u| u.starts_with("http://127.0.0.1"))

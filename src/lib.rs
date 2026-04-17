@@ -125,11 +125,27 @@ mod api_router {
 }
 
 pub fn build_state(db: Database, config: config::Config) -> AppState {
+    #[cfg(feature = "api")]
+    let dns_resolver: Option<Arc<dyn server::attestation::DnsResolver>> = Some(Arc::new(
+        server::attestation::HickoryDnsResolver::new().expect("failed to initialize DNS resolver"),
+    ));
+    #[cfg(not(feature = "api"))]
+    let dns_resolver: Option<Arc<dyn server::attestation::DnsResolver>> = None;
+
+    build_state_with_dns(db, config, dns_resolver)
+}
+
+pub fn build_state_with_dns(
+    db: Database,
+    config: config::Config,
+    dns_resolver: Option<Arc<dyn server::attestation::DnsResolver>>,
+) -> AppState {
     let email_sender = email::create_email_sender(&config.email);
     AppState {
         db,
         config: Arc::new(config),
         server_status_cache: Arc::new(RwLock::new(HashMap::new())),
         email_sender,
+        dns_resolver,
     }
 }
