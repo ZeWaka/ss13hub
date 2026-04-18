@@ -37,10 +37,8 @@ struct ScraperServer {
     address: String,
     name: String,
     #[serde(default)]
-    #[allow(dead_code)]
     description: Option<String>,
     #[serde(default)]
-    #[allow(dead_code)]
     status: Option<String>,
     #[serde(default)]
     topic_status: Option<serde_json::Value>,
@@ -171,10 +169,25 @@ fn build_scraper_status(server: &ScraperServer) -> serde_json::Value {
         serde_json::Value::Null
     };
 
+    let has_18_plus = [
+        Some(server.name.as_str()),
+        server.description.as_deref(),
+        server.status.as_deref(),
+    ]
+    .iter()
+    .any(|s| s.is_some_and(|s| s.contains("18+")));
+
+    let server_tags = if has_18_plus {
+        serde_json::json!(["18+"])
+    } else {
+        serde_json::Value::Null
+    };
+
     serde_json::json!({
         "pop": server.players,
         "display_name": server.name,
         "language": "en",
         "round": round,
+        "server_tags": server_tags,
     })
 }
