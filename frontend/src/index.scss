@@ -260,6 +260,12 @@ body {
   color: #466086;
 }
 
+.Tag--verified {
+  background: color-mix(in srgb, #065f46 30%, transparent);
+  color: #6ee7b7;
+  white-space: nowrap;
+}
+
 .Input {
   padding: var(--input-padding-y) var(--input-padding-x);
 }

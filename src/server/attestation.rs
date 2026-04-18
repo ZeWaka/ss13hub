@@ -33,8 +33,8 @@ pub async fn create_nonce(db: &Database, server_id: Uuid) -> AppResult<String> {
 pub fn validate_domain(domain: &str) -> AppResult<()> {
     use crate::error::AppError;
 
-    if domain.is_empty() || domain.len() > 253 {
-        return Err(AppError::BadRequest("invalid domain length".into()));
+    if domain.is_empty() || domain.len() > 32 {
+        return Err(AppError::BadRequest("domain must be between 1 and 32 characters".into()));
     }
     if domain.contains("://") || domain.contains('/') || domain.contains(' ') {
         return Err(AppError::BadRequest(

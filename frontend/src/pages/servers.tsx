@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faUsers } from "@fortawesome/free-solid-svg-icons";
+import { faCircleCheck, faUsers } from "@fortawesome/free-solid-svg-icons";
 import { Box, NoticeBox, Section } from "tgui-core/components";
 import { getServers, type Server } from "../api/servers";
 
@@ -56,9 +56,14 @@ function ServerItem({ server }: { server: Server }) {
               )}
             </div>
           )}
-          {status.server_tags && status.server_tags.length > 0 && (
+          {(server.verified_domain || (status.server_tags && status.server_tags.length > 0)) && (
             <div className="ServerItem__tags">
-              {status.server_tags.map((tag) => (
+              {server.verified_domain && (
+                <span className="Tag Tag--verified" title={server.verified_domain}>
+                  <FontAwesomeIcon icon={faCircleCheck} /> {server.verified_domain}
+                </span>
+              )}
+              {status.server_tags?.map((tag) => (
                 <span key={tag} className="Tag">{tag}</span>
               ))}
             </div>

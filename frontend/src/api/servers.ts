@@ -34,6 +34,7 @@ export interface Server {
   address: string;
   auth_methods?: string[];
   status: ServerStatus;
+  verified_domain?: string;
 }
 
 export async function getServers(): Promise<Server[]> {
