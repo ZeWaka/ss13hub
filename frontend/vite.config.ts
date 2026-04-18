@@ -1,4 +1,4 @@
-import { copyFileSync } from "node:fs";
+import { copyFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
@@ -10,10 +10,10 @@ export default defineConfig({
       name: "copy-swa-config",
       apply: "build",
       closeBundle() {
-        copyFileSync(
-          resolve(__dirname, "../deploy/azure/staticwebapp.config.json"),
-          resolve(__dirname, "dist/staticwebapp.config.json"),
-        );
+        const src = resolve(__dirname, "../deploy/azure/staticwebapp.config.json");
+        if (existsSync(src)) {
+          copyFileSync(src, resolve(__dirname, "dist/staticwebapp.config.json"));
+        }
       },
     },
   ],
