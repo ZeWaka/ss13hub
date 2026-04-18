@@ -337,8 +337,22 @@ pub async fn list_servers(State(state): State<AppState>) -> AppResult<Json<Vec<S
 pub struct AttestVerifyRequest {
     pub server_id: String,
     pub domain: String,
+    #[serde(deserialize_with = "deserialize_i64_or_string")]
     pub timestamp: i64,
     pub signature: String,
+}
+
+fn deserialize_i64_or_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    match value {
+        serde_json::Value::Number(n) => n
+            .as_i64()
+            .ok_or_else(|| serde::de::Error::custom("timestamp out of range")),
+        serde_json::Value::String(s) => s
+            .parse::<i64>()
+            .map_err(|_| serde::de::Error::custom("invalid timestamp string")),
+        _ => Err(serde::de::Error::custom("timestamp must be a number or string")),
+    }
 }
 
 #[derive(Serialize)]
